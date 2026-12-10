@@ -1,4 +1,6 @@
 import { FormulaItem, FormulaModule, FormulaToken, TokenType } from '../types/formula';
+import { SrsStoreState } from '../types/srs';
+import { sanitizeSrsStoreState } from './fsrs';
 import { normalizeTags } from './moduleTags';
 
 export interface FormulaLabExportPackage {
@@ -6,6 +8,7 @@ export interface FormulaLabExportPackage {
   version: 1;
   exportedAt: string;
   modules: FormulaModule[];
+  srsState?: SrsStoreState;
 }
 
 const VALID_TOKEN_TYPES = new Set<TokenType>([
@@ -141,28 +144,34 @@ function sanitizeModule(raw: unknown, idx: number): FormulaModule | null {
 }
 
 /**
- * Serializes one or more modules into the standard FormulaLab JSON exchange format (`formulalab-module-v1`).
+ * Serializes one or more modules (and optional SRS progress) into the standard FormulaLab JSON exchange format (`formulalab-module-v1`).
  */
-export function serializeModulesExport(modules: FormulaModule[]): string {
+export function serializeModulesExport(
+  modules: FormulaModule[],
+  srsState?: SrsStoreState
+): string {
   const pkg: FormulaLabExportPackage = {
     format: 'formulalab-module-v1',
     version: 1,
     exportedAt: new Date().toISOString(),
     modules,
+    ...(srsState ? { srsState } : {}),
   };
   return JSON.stringify(pkg, null, 2);
 }
 
 /**
- * Parses and validates a JSON string into FormulaModule objects.
+ * Parses and validates a JSON string into FormulaModule objects and optional SrsStoreState.
  * Supports:
- * 1. Standard package `{ format: "formulalab-module-v1", modules: [...] }`
+ * 1. Standard package `{ format: "formulalab-module-v1", modules: [...], srsState?: {...} }`
  * 2. Array of modules `[ { title, formulas }, ... ]`
  * 3. Single module object `{ title, formulas }`
  */
 export function parseModulesImport(
   jsonText: string
-): { ok: true; modules: FormulaModule[] } | { ok: false; error: string } {
+):
+  | { ok: true; modules: FormulaModule[]; srsState?: SrsStoreState }
+  | { ok: false; error: string } {
   const trimmed = jsonText.trim();
   if (!trimmed) {
     return { ok: false, error: 'Поле JSON пусто. Вставьте данные или выберите файл.' };
@@ -179,10 +188,18 @@ export function parseModulesImport(
   }
 
   let rawModules: unknown[] = [];
+  let parsedSrsState: SrsStoreState | undefined;
+
   if (Array.isArray(parsed)) {
     rawModules = parsed;
   } else if (parsed && typeof parsed === 'object') {
     const obj = parsed as Record<string, unknown>;
+    if (obj.srsState !== undefined) {
+      const sanitizedSrs = sanitizeSrsStoreState(obj.srsState);
+      if (sanitizedSrs) {
+        parsedSrsState = sanitizedSrs;
+      }
+    }
     if (Array.isArray(obj.modules)) {
       rawModules = obj.modules;
     } else if (typeof obj.title === 'string' && Array.isArray(obj.formulas)) {
@@ -209,7 +226,11 @@ export function parseModulesImport(
     };
   }
 
-  return { ok: true, modules: validModules };
+  return {
+    ok: true,
+    modules: validModules,
+    ...(parsedSrsState ? { srsState: parsedSrsState } : {}),
+  };
 }
 
 export function formatModuleCountRu(count: number): string {

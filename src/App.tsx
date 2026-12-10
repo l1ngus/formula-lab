@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   BookOpen,
+  Brain,
   Cpu,
   Layers,
   Moon,
@@ -16,11 +17,23 @@ import {
   FormulaModule,
   TrainingMode,
 } from './types/formula';
+import { SrsRating, SrsSettings, SrsStoreState } from './types/srs';
 import { ModuleDashboardView } from './components/ModuleDashboardView';
 import { TrainerView } from './components/TrainerView';
 import { FormulaConstructorView } from './components/FormulaConstructorView';
 import { LibraryModal } from './components/LibraryModal';
 import { LibrarySessionState } from './components/LibraryCatalogPanel';
+import { SrsOverviewView } from './components/SrsOverviewView';
+import { SrsSessionView, SrsUndoRecord } from './components/SrsSessionView';
+import {
+  applySrsRating,
+  buildSrsQueue,
+  createDefaultSrsStoreState,
+  mergeSrsStores,
+  reconcileSrsSelectedModules,
+  revertSrsRating,
+  sanitizeSrsStoreState,
+} from './utils/fsrs';
 import { fetchModulesFromGist } from './utils/gistLibrary';
 import {
   syncThemeColorMeta,
@@ -34,9 +47,16 @@ const STORAGE_KEYS = {
   THEME: 'formulalab_theme_v1',
   DIFFICULTY: 'formulalab_difficulty_v1',
   TRAINING_MODE: 'formulalab_training_mode_v1',
+  SRS_STORE: 'formulalab_srs_v1',
+  SRS_SELECTED: 'formulalab_srs_selected_v1',
 };
 
-type ActiveScreen = 'dashboard' | 'trainer' | 'constructor';
+type ActiveScreen =
+  | 'dashboard'
+  | 'trainer'
+  | 'constructor'
+  | 'srs-overview'
+  | 'srs-session';
 
 export default function App() {
   // 1. Theme state (dark by default, persisted in localStorage)
@@ -139,10 +159,81 @@ export default function App() {
     }
   }, [difficulty]);
 
+  // 4b. FSRS Spaced Repetition state (persisted in localStorage)
+  const [srsStore, setSrsStore] = useState<SrsStoreState>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.SRS_STORE);
+      if (saved) {
+        const sanitized = sanitizeSrsStoreState(JSON.parse(saved));
+        if (sanitized) return sanitized;
+      }
+    } catch {
+      // ignore
+    }
+    return createDefaultSrsStoreState();
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.SRS_STORE, JSON.stringify(srsStore));
+    } catch {
+      // ignore
+    }
+  }, [srsStore]);
+
+  // 4c. Selected modules for SRS multi-module review (persisted in localStorage)
+  const [selectedSrsModuleIds, setSelectedSrsModuleIds] = useState<string[]>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.SRS_SELECTED);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.every((id) => typeof id === 'string')) {
+          const validSet = new Set(modules.map((m) => m.id));
+          return parsed.filter((id) => validSet.has(id));
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return modules.map((m) => m.id);
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        STORAGE_KEYS.SRS_SELECTED,
+        JSON.stringify(selectedSrsModuleIds)
+      );
+    } catch {
+      // ignore
+    }
+  }, [selectedSrsModuleIds]);
+
+  const prevModuleIdsRef = useRef<string[]>(modules.map((m) => m.id));
+  useEffect(() => {
+    const prevIds = prevModuleIdsRef.current;
+    const nextIds = modules.map((m) => m.id);
+    const changed =
+      prevIds.length !== nextIds.length ||
+      prevIds.some((id, idx) => id !== nextIds[idx]);
+    if (changed) {
+      setSelectedSrsModuleIds((curr) =>
+        reconcileSrsSelectedModules(curr, prevIds, modules)
+      );
+      prevModuleIdsRef.current = nextIds;
+    }
+  }, [modules]);
+
   // 5. Navigation state
   const [activeScreen, setActiveScreen] = useState<ActiveScreen>('dashboard');
   const [selectedModuleId, setSelectedModuleId] = useState<string>(
     () => modules[0]?.id || DEFAULT_MODULES[0].id
+  );
+  const [srsScopeModuleId, setSrsScopeModuleId] = useState<string | undefined>(
+    undefined
+  );
+  const [srsScopeModuleIds, setSrsScopeModuleIds] = useState<string[] | undefined>(
+    undefined
   );
   const [initialFormulaIndex, setInitialFormulaIndex] = useState<number>(0);
   const mainScrollRef = useRef<HTMLElement | null>(null);
@@ -332,6 +423,18 @@ export default function App() {
       }
       return remaining;
     });
+    setSrsStore((prev) => {
+      const hasModuleCards = Object.values(prev.cards).some(
+        (c) => c.moduleId === moduleId
+      );
+      if (!hasModuleCards) return prev;
+      return {
+        ...prev,
+        cards: Object.fromEntries(
+          Object.entries(prev.cards).filter(([, c]) => c.moduleId !== moduleId)
+        ),
+      };
+    });
   };
 
   const handleSaveFormulaToModule = (
@@ -361,18 +464,125 @@ export default function App() {
           : m
       )
     );
+    const key = `${moduleId}::${formulaId}`;
+    setSrsStore((prev) => {
+      if (!prev.cards[key]) return prev;
+      const nextCards = { ...prev.cards };
+      delete nextCards[key];
+      return {
+        ...prev,
+        cards: nextCards,
+      };
+    });
   };
 
   const handleResetAllData = () => {
     setModules(DEFAULT_MODULES);
     setSelectedModuleId(DEFAULT_MODULES[0].id);
+    setSrsStore(createDefaultSrsStoreState());
+    setSelectedSrsModuleIds(DEFAULT_MODULES.map((m) => m.id));
     try {
       localStorage.removeItem(STORAGE_KEYS.MODULES);
       localStorage.removeItem('formulalab_progress_v2');
+      localStorage.removeItem(STORAGE_KEYS.SRS_STORE);
+      localStorage.removeItem(STORAGE_KEYS.SRS_SELECTED);
     } catch {
       // ignore
     }
   };
+
+  // SRS Actions
+  const handleStartSrs = (moduleId?: string, moduleIds?: string[]) => {
+    setSrsScopeModuleId(moduleId);
+    setSrsScopeModuleIds(moduleId ? undefined : moduleIds);
+    setActiveScreen('srs-session');
+  };
+
+  const srsStoreRef = useRef(srsStore);
+  srsStoreRef.current = srsStore;
+
+  const handleRateSrsCard = useCallback(
+    (
+      moduleId: string,
+      formulaId: string,
+      rating: SrsRating,
+      nowMs: number
+    ): SrsUndoRecord => {
+      const res = applySrsRating(
+        srsStoreRef.current,
+        moduleId,
+        formulaId,
+        rating,
+        nowMs
+      );
+      setSrsStore(res.nextStore);
+      return {
+        key: res.updatedCard.key,
+        previousCard: res.previousCard,
+        wasNewCard: res.wasNewCard,
+        wasReviewCard: res.wasReviewCard,
+        rating,
+        ratedAtMs: nowMs,
+      };
+    },
+    []
+  );
+
+  const handleUndoSrsRating = useCallback((record: SrsUndoRecord) => {
+    setSrsStore((prev) =>
+      revertSrsRating(
+        prev,
+        record.key,
+        record.previousCard,
+        record.wasNewCard,
+        record.wasReviewCard,
+        record.ratedAtMs
+      )
+    );
+  }, []);
+
+  const handleUpdateSrsSettings = useCallback((nextSettings: SrsSettings) => {
+    setSrsStore((prev) => ({
+      ...prev,
+      settings: nextSettings,
+    }));
+  }, []);
+
+  const handleResetSrsProgress = useCallback(
+    (targetModuleIds?: string | string[]) => {
+      setSrsStore((prev) => {
+        if (!targetModuleIds) {
+          return {
+            ...prev,
+            cards: {},
+            daily: {},
+          };
+        }
+        const targetSet = new Set(
+          Array.isArray(targetModuleIds) ? targetModuleIds : [targetModuleIds]
+        );
+        const nextCards = Object.fromEntries(
+          Object.entries(prev.cards).filter(([, c]) => !targetSet.has(c.moduleId))
+        );
+        return {
+          ...prev,
+          cards: nextCards,
+        };
+      });
+    },
+    []
+  );
+
+  const handleImportSrs = useCallback((importedSrs: SrsStoreState) => {
+    setSrsStore((prev) => mergeSrsStores(prev, importedSrs, false));
+  }, []);
+
+  const globalSrsDueCount = useMemo(
+    () =>
+      buildSrsQueue(modules, srsStore, { moduleIds: selectedSrsModuleIds })
+        .summary.totalDueToday,
+    [modules, srsStore, selectedSrsModuleIds]
+  );
 
   const activeModule =
     modules.find((m) => m.id === selectedModuleId) || modules[0];
@@ -446,6 +656,41 @@ export default function App() {
                 }`}
               >
                 {modules.length}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveScreen('srs-overview')}
+              data-testid="nav-srs-btn"
+              className={`w-full h-[38px] px-2.5 rounded-[8px] text-xs font-medium flex items-center justify-between transition-[background-color,color,box-shadow,transform] duration-140 ease-[cubic-bezier(0.16,1,0.3,1)] active:scale-[0.98] ${
+                activeScreen === 'srs-overview' || activeScreen === 'srs-session'
+                  ? 'bg-white dark:bg-[#1D1D1B] text-[#141413] dark:text-[#F2F0E8] font-semibold shadow-[0_1px_2px_rgba(0,0,0,0.06),0_0_0_1px_rgba(0,0,0,0.06)] dark:shadow-[0_1px_3px_rgba(0,0,0,0.5),0_0_0_1px_rgba(255,255,255,0.08)]'
+                  : 'text-[#63625E] dark:text-[#9E9C94] hover:text-[#141413] dark:hover:text-[#F2F0E8] hover:bg-black/[0.04] dark:hover:bg-white/[0.04]'
+              }`}
+            >
+              <span className="flex items-center gap-2.5 truncate">
+                <Brain
+                  className={`w-4 h-4 shrink-0 ${
+                    activeScreen === 'srs-overview' ||
+                    activeScreen === 'srs-session'
+                      ? 'text-[#059669] dark:text-[#10B981]'
+                      : 'text-[#9C9A92] dark:text-[#5E5D58]'
+                  }`}
+                />
+                <span>Повторение</span>
+              </span>
+              <span
+                className={`px-1.5 py-0.5 rounded-[6px] text-[11px] font-mono-tabular ${
+                  activeScreen === 'srs-overview' ||
+                  activeScreen === 'srs-session'
+                    ? 'bg-[#ECEAE4] dark:bg-[#080807] text-[#141413] dark:text-[#F2F0E8]'
+                    : globalSrsDueCount > 0
+                      ? 'text-[#059669] dark:text-[#10B981]'
+                      : 'text-[#9C9A92] dark:text-[#5E5D58]'
+                }`}
+              >
+                {globalSrsDueCount}
               </span>
             </button>
 
@@ -554,7 +799,7 @@ export default function App() {
       <main
         ref={mainScrollRef}
         className={`flex-1 min-w-0 w-full overflow-x-clip md:h-dvh md:overflow-y-auto custom-scrollbar pt-[var(--safe-top)] ${
-          activeScreen === 'trainer'
+          activeScreen === 'trainer' || activeScreen === 'srs-session'
             ? 'pb-[max(16px,var(--safe-bottom))]'
             : 'pb-[var(--mobile-tabbar-clearance)]'
         } pl-[var(--safe-left)] pr-[var(--safe-right)] md:pt-0 md:pb-0 md:pl-0 md:pr-0`}
@@ -580,6 +825,9 @@ export default function App() {
               onUpdateModuleMeta={handleUpdateModuleMeta}
               onDeleteModule={handleDeleteModule}
               onResetAllData={handleResetAllData}
+              srsStore={srsStore}
+              onStartSrs={handleStartSrs}
+              onImportSrs={handleImportSrs}
             />
           )}
 
@@ -593,6 +841,33 @@ export default function App() {
               onChangeDifficulty={setDifficulty}
               onBackToModules={() => setActiveScreen('dashboard')}
               onOpenConstructorForModule={(mId) => handleOpenConstructor(mId)}
+            />
+          )}
+
+          {activeScreen === 'srs-overview' && (
+            <SrsOverviewView
+              modules={modules}
+              srsStore={srsStore}
+              selectedModuleIds={selectedSrsModuleIds}
+              onChangeSelectedModuleIds={setSelectedSrsModuleIds}
+              onStartSrsSession={handleStartSrs}
+              onUpdateSettings={handleUpdateSrsSettings}
+              onResetProgress={handleResetSrsProgress}
+            />
+          )}
+
+          {activeScreen === 'srs-session' && (
+            <SrsSessionView
+              modules={modules}
+              scopeModuleId={srsScopeModuleId}
+              scopeModuleIds={srsScopeModuleIds}
+              srsStore={srsStore}
+              onRateCard={handleRateSrsCard}
+              onUndoRating={handleUndoSrsRating}
+              onUpdateSettings={handleUpdateSrsSettings}
+              onResetProgress={handleResetSrsProgress}
+              onBackToModules={() => setActiveScreen('dashboard')}
+              onOpenOverview={() => setActiveScreen('srs-overview')}
             />
           )}
 
@@ -619,6 +894,7 @@ export default function App() {
          ===================================================================== */}
       {typeof document !== 'undefined' &&
         activeScreen !== 'trainer' &&
+        activeScreen !== 'srs-session' &&
         createPortal(
           <div
             data-testid="mobile-tab-bar-dock"
@@ -629,16 +905,20 @@ export default function App() {
             <nav
               aria-label="Мобильная навигация"
               data-testid="mobile-tab-bar"
-              className="pointer-events-auto relative w-full max-w-[248px] h-[var(--mobile-tabbar-height)] p-[4px] rounded-full apple-tab-bar grid grid-cols-2 items-center select-none"
+              className="pointer-events-auto relative w-full max-w-[318px] h-[var(--mobile-tabbar-height)] p-[4px] rounded-full apple-tab-bar grid grid-cols-3 items-center select-none"
             >
               {/* Sliding concentric active capsule */}
               <div
                 aria-hidden="true"
                 className="pointer-events-none absolute top-[4px] bottom-[4px] left-[4px] rounded-full apple-tab-pill"
                 style={{
-                  width: 'calc((100% - 8px) / 2)',
+                  width: 'calc((100% - 8px) / 3)',
                   transform: `translateX(${
-                    activeScreen === 'constructor' ? 100 : 0
+                    activeScreen === 'srs-overview'
+                      ? 100
+                      : activeScreen === 'constructor'
+                        ? 200
+                        : 0
                   }%)`,
                 }}
               />
@@ -664,6 +944,33 @@ export default function App() {
                 />
                 <span className="text-[10px] leading-none tracking-[-0.01em] truncate max-w-full">
                   Модули
+                </span>
+              </button>
+
+              <button
+                type="button"
+                tabIndex={isMobileKeyboardOpen ? -1 : 0}
+                onClick={() => setActiveScreen('srs-overview')}
+                data-testid="mobile-nav-srs-btn"
+                aria-current={activeScreen === 'srs-overview' ? 'page' : undefined}
+                className={`relative z-10 h-full min-h-[42px] px-1 rounded-full flex flex-col items-center justify-center gap-[3px] whitespace-nowrap active:scale-[0.95] transition-[color,transform] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+                  activeScreen === 'srs-overview'
+                    ? 'text-[#141413] dark:text-[#F2F0E8] font-semibold'
+                    : 'text-[#63625E] dark:text-[#9E9C94] font-medium'
+                }`}
+              >
+                <Brain
+                  className={`w-[19px] h-[19px] shrink-0 transition-colors duration-150 ${
+                    activeScreen === 'srs-overview'
+                      ? 'text-[#059669] dark:text-[#10B981]'
+                      : ''
+                  }`}
+                  strokeWidth={activeScreen === 'srs-overview' ? 2.25 : 1.9}
+                />
+                <span className="text-[10px] leading-none tracking-[-0.01em] truncate max-w-full">
+                  {globalSrsDueCount > 0
+                    ? `Повтор (${globalSrsDueCount})`
+                    : 'Повтор'}
                 </span>
               </button>
 

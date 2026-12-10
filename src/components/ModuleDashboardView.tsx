@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Brain,
   Edit3,
   FileJson,
   Grid2X2,
@@ -19,6 +20,8 @@ import {
   FormulaModule,
   TrainingMode,
 } from '../types/formula';
+import { SrsStoreState } from '../types/srs';
+import { buildSrsQueue } from '../utils/fsrs';
 import { formatFormulaCountRu } from '../utils/formulaEngine';
 import {
   appendTags,
@@ -58,6 +61,9 @@ interface ModuleDashboardViewProps {
   ) => void;
   onDeleteModule: (moduleId: string) => void;
   onResetAllData: () => void;
+  srsStore: SrsStoreState;
+  onStartSrs: (moduleId?: string) => void;
+  onImportSrs?: (srs: SrsStoreState) => void;
 }
 
 export const ModuleDashboardView: React.FC<ModuleDashboardViewProps> = ({
@@ -72,6 +78,9 @@ export const ModuleDashboardView: React.FC<ModuleDashboardViewProps> = ({
   onUpdateModuleMeta,
   onDeleteModule,
   onResetAllData,
+  srsStore,
+  onStartSrs,
+  onImportSrs,
 }) => {
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
@@ -117,6 +126,25 @@ export const ModuleDashboardView: React.FC<ModuleDashboardViewProps> = ({
     () => modules.reduce((acc, m) => acc + m.formulas.length, 0),
     [modules]
   );
+
+  const [nowTick, setNowTick] = useState(0);
+  useEffect(() => {
+    const id = window.setInterval(() => setNowTick((t) => t + 1), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const nowMs = useMemo(() => Date.now(), [modules, srsStore, nowTick]);
+
+  const moduleSrsDueMap = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const mod of modules) {
+      map[mod.id] = buildSrsQueue(modules, srsStore, {
+        moduleId: mod.id,
+        nowMs,
+      }).summary.totalDueToday;
+    }
+    return map;
+  }, [modules, srsStore, nowMs]);
 
   const updateTagScrollFade = () => {
     const el = tagStripRef.current;
@@ -422,6 +450,8 @@ export const ModuleDashboardView: React.FC<ModuleDashboardViewProps> = ({
         onClose={() => setIsIOPanelOpen(false)}
         modules={modules}
         onImportModules={onImportModules}
+        srsStore={srsStore}
+        onImportSrs={onImportSrs}
         library={library}
       />
 
@@ -702,6 +732,7 @@ export const ModuleDashboardView: React.FC<ModuleDashboardViewProps> = ({
           {filteredModules.map((mod) => {
             const totalCount = mod.formulas.length;
             const modTags = normalizeTags(mod.tags);
+            const modSrsDue = moduleSrsDueMap[mod.id] ?? 0;
 
             return (
               <article
@@ -710,9 +741,10 @@ export const ModuleDashboardView: React.FC<ModuleDashboardViewProps> = ({
                 className="rounded-[12px] md:rounded-[14px] studio-surface studio-card-hover px-3 py-2.5 md:p-5 overflow-hidden min-w-0"
               >
                 {/* =========================================================
-                    MOBILE COMPACT CARD (Variant A, < 768px)
-                    Row 1: Title (single line) + overflow menu (⋯)
-                    Row 2: Formula count · tags + compact launch buttons
+                    MOBILE COMPACT CARD (< 768px)
+                    Row 1: Title + overflow menu (⋯)
+                    Row 2: Formula count · tags
+                    Row 3: 3-column mode bar (Карточки | Ячейки | SRS)
                    ========================================================= */}
                 <div className="md:hidden">
                   <div className="flex items-center justify-between gap-2 min-w-0">
@@ -731,41 +763,50 @@ export const ModuleDashboardView: React.FC<ModuleDashboardViewProps> = ({
                     </button>
                   </div>
 
-                  <div className="mt-2 flex items-center justify-between gap-2 min-w-0">
-                    <div className="min-w-0 flex-1 text-[11px] text-[#63625E] dark:text-[#9E9C94] truncate select-text">
-                      <span className="font-mono-tabular">
-                        {formatFormulaCountRu(totalCount)}
-                      </span>
-                      {modTags.length > 0 && (
-                        <>
-                          <span aria-hidden="true" className="mx-1 opacity-55">
-                            ·
-                          </span>
-                          <span>{modTags.join(', ')}</span>
-                        </>
-                      )}
-                    </div>
+                  <div className="mt-1 text-[11px] text-[#63625E] dark:text-[#9E9C94] truncate select-text">
+                    <span className="font-mono-tabular">
+                      {formatFormulaCountRu(totalCount)}
+                    </span>
+                    {modTags.length > 0 && (
+                      <>
+                        <span aria-hidden="true" className="mx-1 opacity-55">
+                          ·
+                        </span>
+                        <span>{modTags.join(', ')}</span>
+                      </>
+                    )}
+                  </div>
 
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        data-testid={`mobile-start-flashcards-${mod.id}`}
-                        onClick={() => onStartModule(mod.id, 0, 'flashcards')}
-                        className="tactile-key inline-flex items-center justify-center gap-1 h-[32px] px-2.5 text-[11px] font-medium rounded-[8px] whitespace-nowrap cursor-pointer"
-                      >
-                        <Layers className="w-3.5 h-3.5 text-[#63625E] dark:text-[#9E9C94] shrink-0" />
-                        <span>Карточки</span>
-                      </button>
-                      <button
-                        type="button"
-                        data-testid={`mobile-start-builder-${mod.id}`}
-                        onClick={() => onStartModule(mod.id, 0, 'builder')}
-                        className="tactile-key inline-flex items-center justify-center gap-1 h-[32px] px-2.5 text-[11px] font-medium rounded-[8px] whitespace-nowrap cursor-pointer"
-                      >
-                        <Grid2X2 className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#3B82F6] shrink-0" />
-                        <span>Ячейки</span>
-                      </button>
-                    </div>
+                  <div className="mt-2.5 grid grid-cols-3 gap-1.5">
+                    <button
+                      type="button"
+                      data-testid={`mobile-start-flashcards-${mod.id}`}
+                      onClick={() => onStartModule(mod.id, 0, 'flashcards')}
+                      className="tactile-key inline-flex items-center justify-center gap-1 h-[34px] px-2 text-[11px] font-medium rounded-[8px] whitespace-nowrap cursor-pointer min-w-0"
+                    >
+                      <Layers className="w-3.5 h-3.5 text-[#63625E] dark:text-[#9E9C94] shrink-0" />
+                      <span className="truncate">Карточки</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid={`mobile-start-builder-${mod.id}`}
+                      onClick={() => onStartModule(mod.id, 0, 'builder')}
+                      className="tactile-key inline-flex items-center justify-center gap-1 h-[34px] px-2 text-[11px] font-medium rounded-[8px] whitespace-nowrap cursor-pointer min-w-0"
+                    >
+                      <Grid2X2 className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#3B82F6] shrink-0" />
+                      <span className="truncate">Ячейки</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid={`mobile-start-srs-${mod.id}`}
+                      onClick={() => onStartSrs(mod.id)}
+                      className="tactile-key inline-flex items-center justify-center gap-1 h-[34px] px-2 text-[11px] font-medium rounded-[8px] whitespace-nowrap cursor-pointer min-w-0"
+                    >
+                      <Brain className="w-3.5 h-3.5 text-[#059669] dark:text-[#10B981] shrink-0" />
+                      <span className="truncate">
+                        {modSrsDue > 0 ? `SRS · ${modSrsDue}` : 'SRS'}
+                      </span>
+                    </button>
                   </div>
                 </div>
 
@@ -839,12 +880,12 @@ export const ModuleDashboardView: React.FC<ModuleDashboardViewProps> = ({
                   </div>
 
                   {/* Harmonious Tactile Mode Split Controls */}
-                  <div className="mt-4 pt-3.5 border-t border-black/[0.06] dark:border-white/[0.06] grid grid-cols-2 gap-2">
+                  <div className="mt-4 pt-3.5 border-t border-black/[0.06] dark:border-white/[0.06] grid grid-cols-3 gap-1.5">
                     <button
                       type="button"
                       data-testid={`start-flashcards-${mod.id}`}
                       onClick={() => onStartModule(mod.id, 0, 'flashcards')}
-                      className="tactile-key inline-flex items-center justify-center gap-1.5 min-h-[36px] px-2.5 py-1.5 text-xs font-medium rounded-[8px] whitespace-nowrap cursor-pointer min-w-0"
+                      className="tactile-key inline-flex items-center justify-center gap-1 min-h-[36px] px-2 py-1.5 text-xs font-medium rounded-[8px] whitespace-nowrap cursor-pointer min-w-0"
                     >
                       <Layers className="w-3.5 h-3.5 text-[#63625E] dark:text-[#9E9C94] shrink-0" />
                       <span className="truncate">Карточки</span>
@@ -853,17 +894,28 @@ export const ModuleDashboardView: React.FC<ModuleDashboardViewProps> = ({
                       type="button"
                       data-testid={`start-builder-${mod.id}`}
                       onClick={() => onStartModule(mod.id, 0, 'builder')}
-                      className="tactile-key inline-flex items-center justify-center gap-1.5 min-h-[36px] px-2.5 py-1.5 text-xs font-medium rounded-[8px] whitespace-nowrap cursor-pointer min-w-0"
+                      className="tactile-key inline-flex items-center justify-center gap-1 min-h-[36px] px-2 py-1.5 text-xs font-medium rounded-[8px] whitespace-nowrap cursor-pointer min-w-0"
                     >
                       <Grid2X2 className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#3B82F6] shrink-0" />
-                      <span className="truncate">По ячейкам</span>
+                      <span className="truncate">Ячейки</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid={`start-srs-${mod.id}`}
+                      onClick={() => onStartSrs(mod.id)}
+                      className="tactile-key inline-flex items-center justify-center gap-1 min-h-[36px] px-2 py-1.5 text-xs font-medium rounded-[8px] whitespace-nowrap cursor-pointer min-w-0"
+                    >
+                      <Brain className="w-3.5 h-3.5 text-[#059669] dark:text-[#10B981] shrink-0" />
+                      <span className="truncate">
+                        {modSrsDue > 0 ? `SRS · ${modSrsDue}` : 'SRS'}
+                      </span>
                     </button>
                   </div>
                 </div>
               </article>
             );
           })}
-        </div>
+          </div>
       )}
     </div>
   );

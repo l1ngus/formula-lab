@@ -10,6 +10,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { FormulaModule } from '../types/formula';
+import { SrsStoreState } from '../types/srs';
 import { formatFormulaCountRu } from '../utils/formulaEngine';
 import {
   formatModulesSummaryRu,
@@ -28,6 +29,8 @@ interface ImportExportSheetProps {
   onClose: () => void;
   modules: FormulaModule[];
   onImportModules: (imported: FormulaModule[]) => void;
+  srsStore?: SrsStoreState;
+  onImportSrs?: (srs: SrsStoreState) => void;
   library?: LibrarySessionState;
 }
 
@@ -36,10 +39,13 @@ export const ImportExportSheet: React.FC<ImportExportSheetProps> = ({
   onClose,
   modules,
   onImportModules,
+  srsStore,
+  onImportSrs,
   library,
 }) => {
   const [ioTab, setIoTab] = useState<'export' | 'import' | 'library'>('export');
   const [exportScope, setExportScope] = useState<string>('all');
+  const [includeSrsInExport, setIncludeSrsInExport] = useState<boolean>(true);
   const [copiedExport, setCopiedExport] = useState<boolean>(false);
   const [importJsonText, setImportJsonText] = useState<string>('');
   const [isDraggingFile, setIsDraggingFile] = useState<boolean>(false);
@@ -65,9 +71,23 @@ export const ImportExportSheet: React.FC<ImportExportSheetProps> = ({
     [effectiveExportScope, modules]
   );
 
+  const exportedSrsSlice = useMemo<SrsStoreState | undefined>(() => {
+    if (!srsStore || !includeSrsInExport) return undefined;
+    if (effectiveExportScope === 'all') return srsStore;
+    const filteredCards = Object.fromEntries(
+      Object.entries(srsStore.cards).filter(
+        ([, card]) => card.moduleId === effectiveExportScope
+      )
+    );
+    return {
+      ...srsStore,
+      cards: filteredCards,
+    };
+  }, [srsStore, includeSrsInExport, effectiveExportScope]);
+
   const exportedJsonString = useMemo(
-    () => serializeModulesExport(modulesToExport),
-    [modulesToExport]
+    () => serializeModulesExport(modulesToExport, exportedSrsSlice),
+    [modulesToExport, exportedSrsSlice]
   );
 
   const exportTotalFormulas = useMemo(
@@ -78,7 +98,9 @@ export const ImportExportSheet: React.FC<ImportExportSheetProps> = ({
   const liveImportPreview = useMemo(() => {
     if (!importJsonText.trim()) return null;
     const parsed = parseModulesImport(importJsonText);
-    return parsed.ok ? parsed.modules : null;
+    return parsed.ok
+      ? { modules: parsed.modules, srsState: parsed.srsState }
+      : null;
   }, [importJsonText]);
 
   const handleClose = () => {
@@ -135,10 +157,16 @@ export const ImportExportSheet: React.FC<ImportExportSheetProps> = ({
       const res = parseModulesImport(content);
       if (res.ok) {
         onImportModules(res.modules);
+        if (res.srsState && onImportSrs) {
+          onImportSrs(res.srsState);
+        }
         setImportJsonText('');
+        const srsSuffix = res.srsState
+          ? ` + прогресс SRS (${Object.keys(res.srsState.cards).length} карт.)`
+          : '';
         setIoStatus({
           type: 'success',
-          text: `Импортировано из «${file.name}»: ${formatModulesSummaryRu(res.modules)}`,
+          text: `Импортировано из «${file.name}»: ${formatModulesSummaryRu(res.modules)}${srsSuffix}`,
         });
       } else {
         setImportJsonText(content);
@@ -201,9 +229,15 @@ export const ImportExportSheet: React.FC<ImportExportSheetProps> = ({
       return;
     }
     onImportModules(res.modules);
+    if (res.srsState && onImportSrs) {
+      onImportSrs(res.srsState);
+    }
+    const srsSuffix = res.srsState
+      ? ` + прогресс SRS (${Object.keys(res.srsState.cards).length} карт.)`
+      : '';
     setIoStatus({
       type: 'success',
-      text: `Импортировано: ${res.modules.map((m) => m.title).join(', ')}`,
+      text: `Импортировано: ${res.modules.map((m) => m.title).join(', ')}${srsSuffix}`,
     });
     setImportJsonText('');
   };
@@ -344,6 +378,27 @@ export const ImportExportSheet: React.FC<ImportExportSheetProps> = ({
               </div>
             </div>
 
+            {srsStore && (
+              <label className="shrink-0 flex items-center justify-between gap-3 px-3 py-2 rounded-[10px] recessed-well cursor-pointer select-none">
+                <span className="text-xs text-[#141413] dark:text-[#F2F0E8]">
+                  Включить прогресс повторений (SRS)
+                  <span className="ml-1.5 font-mono-tabular text-[11px] text-[#63625E] dark:text-[#9E9C94]">
+                    ({Object.keys(exportedSrsSlice?.cards || {}).length})
+                  </span>
+                </span>
+                <input
+                  type="checkbox"
+                  data-testid="export-include-srs-checkbox"
+                  checked={includeSrsInExport}
+                  onChange={(e) => {
+                    setIncludeSrsInExport(e.target.checked);
+                    setCopiedExport(false);
+                  }}
+                  className="w-4 h-4 accent-[#2563EB] dark:accent-[#3B82F6] cursor-pointer"
+                />
+              </label>
+            )}
+
             {/* Spacious JSON Preview Field */}
             <div className="flex-1 min-h-0 flex flex-col gap-1.5">
               <label
@@ -480,7 +535,10 @@ export const ImportExportSheet: React.FC<ImportExportSheetProps> = ({
               <div className="shrink-0 flex items-center gap-2 px-1 text-xs font-medium text-[#059669] dark:text-[#10B981]">
                 <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
                 <span className="font-mono-tabular">
-                  Готово к импорту: {formatModulesSummaryRu(liveImportPreview)}
+                  Готово к импорту: {formatModulesSummaryRu(liveImportPreview.modules)}
+                  {liveImportPreview.srsState
+                    ? ` · SRS (${Object.keys(liveImportPreview.srsState.cards).length})`
+                    : ''}
                 </span>
               </div>
             ) : null}
