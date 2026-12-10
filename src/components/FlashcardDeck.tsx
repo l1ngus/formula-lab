@@ -27,7 +27,6 @@ export interface FlashcardTransitionMeta {
 interface FlashcardDeckProps {
   formulas: FormulaItem[];
   currentIndex: number;
-  moduleTitle: string;
   isFlipped: boolean;
   onToggleFlip: () => void;
   onSwipeDismiss: (
@@ -79,15 +78,8 @@ const PRESS_SPRING = {
   mass: 0.45,
 };
 
-function formatCounter(index: number, total: number): string {
-  return `${String(index + 1).padStart(2, '0')} / ${String(total).padStart(2, '0')}`;
-}
-
 interface ActiveFlashcardProps {
   formula: FormulaItem;
-  index: number;
-  totalCount: number;
-  moduleTitle: string;
   isFlipped: boolean;
   onToggleFlip: () => void;
   onSwipeDismiss: (
@@ -103,9 +95,6 @@ interface ActiveFlashcardProps {
 
 const ActiveFlashcard: React.FC<ActiveFlashcardProps> = ({
   formula,
-  index,
-  totalCount,
-  moduleTitle,
   isFlipped,
   onToggleFlip,
   onSwipeDismiss,
@@ -161,14 +150,14 @@ const ActiveFlashcard: React.FC<ActiveFlashcardProps> = ({
   const frontSheenOpacity = useTransform(
     flipRotateY,
     [0, 22, 65, 92],
-    [0, 0.55, 0.85, 0]
+    [0, 0.24, 0.38, 0]
   );
   const frontSheenX = useTransform(flipRotateY, [0, 90], ['-65%', '65%']);
 
   const backSheenOpacity = useTransform(
     flipRotateY,
     [88, 118, 158, 180],
-    [0, 0.85, 0.5, 0]
+    [0, 0.38, 0.22, 0]
   );
   const backSheenX = useTransform(flipRotateY, [90, 180], ['-65%', '65%']);
 
@@ -403,8 +392,6 @@ const ActiveFlashcard: React.FC<ActiveFlashcardProps> = ({
     }
   };
 
-  const formattedCounter = formatCounter(index, totalCount);
-
   return (
     <motion.div
       ref={wrapperRef}
@@ -561,7 +548,7 @@ const ActiveFlashcard: React.FC<ActiveFlashcardProps> = ({
           }}
           className="relative w-full min-h-[270px] sm:min-h-[340px] rounded-[14px] cursor-pointer focus:outline-none will-change-transform"
         >
-        {/* FRONT FACE: Top monospace metadata + Centered formula name */}
+        {/* FRONT FACE: Centered formula name */}
         <motion.div
           data-testid="flashcard-formula-front"
           animate={
@@ -576,7 +563,7 @@ const ActiveFlashcard: React.FC<ActiveFlashcardProps> = ({
             transform: reducedMotion ? undefined : 'translateZ(1px)',
             pointerEvents: isFlipped ? 'none' : 'auto',
           }}
-          className="absolute inset-0 w-full h-full rounded-[14px] studio-surface p-6 sm:p-10 flex flex-col justify-between text-center overflow-hidden"
+          className="absolute inset-0 w-full h-full rounded-[14px] studio-surface p-6 sm:p-10 flex flex-col items-center justify-center text-center overflow-hidden"
         >
           {/* Specular sheen sweep during front-to-back flip */}
           {!reducedMotion && (
@@ -590,22 +577,10 @@ const ActiveFlashcard: React.FC<ActiveFlashcardProps> = ({
             />
           )}
 
-          <div className="relative z-10 flex items-center justify-between gap-3 text-[11px] font-mono-tabular uppercase tracking-widest text-[#9C9A92] dark:text-[#5E5D58]">
-            <span className="truncate">{moduleTitle}</span>
-            <span className="shrink-0">{formattedCounter}</span>
-          </div>
-
-          <div className="relative z-10 my-auto py-4 flex items-center justify-center">
+          <div className="relative z-10 py-4 flex items-center justify-center">
             <h1 className="text-xl sm:text-2xl font-bold text-[#141413] dark:text-[#F2F0E8] max-w-xl mx-auto leading-snug break-words [text-wrap:balance]">
               {formula.name}
             </h1>
-          </div>
-
-          <div className="relative z-10 text-[11px] font-mono-tabular text-[#9C9A92] dark:text-[#5E5D58]">
-            <span className="sm:hidden">Нажмите, чтобы перевернуть</span>
-            <span className="hidden sm:inline">
-              Нажмите или Пробел, чтобы перевернуть
-            </span>
           </div>
         </motion.div>
 
@@ -668,7 +643,6 @@ const ActiveFlashcard: React.FC<ActiveFlashcardProps> = ({
 export const FlashcardDeck: React.FC<FlashcardDeckProps> = ({
   formulas,
   currentIndex,
-  moduleTitle,
   isFlipped,
   onToggleFlip,
   onSwipeDismiss,
@@ -749,26 +723,12 @@ export const FlashcardDeck: React.FC<FlashcardDeckProps> = ({
             transition={
               prefersReducedMotion ? { duration: 0.12 } : DECK_SPRING
             }
-            className="w-full h-full min-h-[270px] sm:min-h-[340px] rounded-[14px] studio-surface p-6 sm:p-10 flex flex-col justify-between text-center overflow-hidden"
+            className="w-full h-full min-h-[270px] sm:min-h-[340px] rounded-[14px] studio-surface p-6 sm:p-10 flex flex-col items-center justify-center text-center overflow-hidden"
           >
-            <div className="flex items-center justify-between gap-3 text-[11px] font-mono-tabular uppercase tracking-widest text-[#9C9A92] dark:text-[#5E5D58]">
-              <span className="truncate">{moduleTitle}</span>
-              <span className="shrink-0">
-                {formatCounter(currentIndex + 1, formulas.length)}
-              </span>
-            </div>
-
-            <div className="my-auto py-4 flex items-center justify-center">
+            <div className="py-4 flex items-center justify-center">
               <div className="text-xl sm:text-2xl font-bold text-[#141413] dark:text-[#F2F0E8] max-w-xl mx-auto leading-snug break-words [text-wrap:balance]">
                 {nextFormula.name}
               </div>
-            </div>
-
-            <div className="text-[11px] font-mono-tabular text-[#9C9A92] dark:text-[#5E5D58]">
-              <span className="sm:hidden">Нажмите, чтобы перевернуть</span>
-              <span className="hidden sm:inline">
-                Нажмите или Пробел, чтобы перевернуть
-              </span>
             </div>
           </motion.div>
         </motion.div>
@@ -779,9 +739,6 @@ export const FlashcardDeck: React.FC<FlashcardDeckProps> = ({
         <ActiveFlashcard
           key={currentFormula.id}
           formula={currentFormula}
-          index={currentIndex}
-          totalCount={formulas.length}
-          moduleTitle={moduleTitle}
           isFlipped={isFlipped}
           onToggleFlip={onToggleFlip}
           onSwipeDismiss={onSwipeDismiss}

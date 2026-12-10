@@ -11,7 +11,6 @@ import {
   Check,
   CheckCircle2,
   Clock,
-  Eye,
   Plus,
   RotateCcw,
   SlidersHorizontal,
@@ -21,7 +20,6 @@ import {
 } from 'lucide-react';
 import { FormulaModule } from '../types/formula';
 import {
-  SrsCardPhase,
   SrsCardState,
   SrsRating,
   SrsSettings,
@@ -29,9 +27,9 @@ import {
 } from '../types/srs';
 import {
   buildSrsQueue,
-  formatSrsIntervalRu,
   previewSrsRatings,
   resolveSrsCardItem,
+  ResolvedSrsCardItem,
 } from '../utils/fsrs';
 import { InteractiveFormulaCanvas } from './MathRenderer';
 import { SrsSettingsModal } from './SrsSettingsModal';
@@ -58,24 +56,179 @@ interface SrsSessionViewProps {
   onOpenOverview: () => void;
 }
 
-const PHASE_LABEL_RU: Record<SrsCardPhase, string> = {
-  new: 'Новая',
-  learning: 'Изучение',
-  review: 'Повторение',
-  relearning: 'Переучивание',
-};
-
 const FLIP_SPRING = {
   stiffness: 265,
   damping: 24,
   mass: 0.88,
 };
 
-const CARD_ENTER_SPRING = {
-  type: 'spring' as const,
-  stiffness: 420,
-  damping: 32,
-  mass: 0.8,
+const FAST_EASE_OUT = [0.23, 1, 0.32, 1] as const;
+
+interface SrsFlipCardProps {
+  item: ResolvedSrsCardItem;
+  isFlipped: boolean;
+  onToggleFlip: () => void;
+  prefersReducedMotion: boolean;
+}
+
+const SrsFlipCard: React.FC<SrsFlipCardProps> = ({
+  item,
+  isFlipped,
+  onToggleFlip,
+  prefersReducedMotion,
+}) => {
+  const flipTarget = useMotionValue(isFlipped ? 180 : 0);
+  const flipRotateY = useSpring(flipTarget, FLIP_SPRING);
+  const flipScale = useTransform(flipRotateY, [0, 90, 180], [1, 1.032, 1]);
+  const flipLiftY = useTransform(flipRotateY, [0, 90, 180], [0, -6, 0]);
+  const frontSheenOpacity = useTransform(flipRotateY, [0, 24, 65, 92], [0, 0.24, 0.38, 0]);
+  const frontSheenX = useTransform(flipRotateY, [0, 90], ['-65%', '65%']);
+  const backSheenOpacity = useTransform(flipRotateY, [88, 118, 158, 180], [0, 0.38, 0.22, 0]);
+  const backSheenX = useTransform(flipRotateY, [90, 180], ['-65%', '65%']);
+
+  useEffect(() => {
+    if (prefersReducedMotion) {
+      flipTarget.jump(isFlipped ? 180 : 0);
+      flipRotateY.jump(isFlipped ? 180 : 0);
+    } else {
+      flipTarget.set(isFlipped ? 180 : 0);
+    }
+  }, [isFlipped, prefersReducedMotion, flipTarget, flipRotateY]);
+
+  return (
+    <motion.div
+      initial={
+        prefersReducedMotion
+          ? { opacity: 0 }
+          : { opacity: 0, y: 6, scale: 0.985 }
+      }
+      animate={
+        prefersReducedMotion
+          ? { opacity: 1 }
+          : { opacity: 1, y: 0, scale: 1 }
+      }
+      exit={
+        prefersReducedMotion
+          ? { opacity: 0, pointerEvents: 'none' as const }
+          : { opacity: 0, x: -20, scale: 0.975, pointerEvents: 'none' as const }
+      }
+      transition={{
+        duration: prefersReducedMotion ? 0.08 : 0.14,
+        ease: FAST_EASE_OUT,
+      }}
+      className="col-start-1 row-start-1 w-full"
+    >
+      <motion.button
+        type="button"
+        data-testid="srs-card-surface"
+        data-flipped={isFlipped ? 'true' : 'false'}
+        aria-label={
+          isFlipped
+            ? `Ответ: ${item.formula.name}`
+            : `Вспомните формулу: ${item.formula.name}`
+        }
+        onClick={onToggleFlip}
+        style={{
+          transformStyle: prefersReducedMotion ? 'flat' : 'preserve-3d',
+          rotateY: prefersReducedMotion ? 0 : flipRotateY,
+          scale: prefersReducedMotion ? 1 : flipScale,
+          y: prefersReducedMotion ? 0 : flipLiftY,
+        }}
+        className="relative w-full min-h-[300px] sm:min-h-[340px] rounded-[14px] cursor-pointer focus:outline-none will-change-transform block text-left"
+      >
+        {/* FRONT FACE */}
+        <motion.div
+          data-testid="srs-card-front"
+          animate={
+            prefersReducedMotion
+              ? { opacity: isFlipped ? 0 : 1 }
+              : undefined
+          }
+          transition={prefersReducedMotion ? { duration: 0.1 } : undefined}
+          style={{
+            backfaceVisibility: 'hidden',
+            WebkitBackfaceVisibility: 'hidden',
+            transform: prefersReducedMotion ? undefined : 'translateZ(1px)',
+            pointerEvents: isFlipped ? 'none' : 'auto',
+          }}
+          className="absolute inset-0 w-full h-full rounded-[14px] studio-surface p-6 sm:p-10 flex flex-col items-center justify-center text-center overflow-hidden"
+        >
+          {!prefersReducedMotion && (
+            <motion.div
+              aria-hidden="true"
+              style={{ opacity: frontSheenOpacity, x: frontSheenX }}
+              className="pointer-events-none absolute inset-0 flashcard-sheen will-change-transform"
+            />
+          )}
+
+          <div className="relative z-10 py-4 flex flex-col items-center justify-center gap-2">
+            <h2 className="text-xl sm:text-2xl font-bold text-[#141413] dark:text-[#F2F0E8] max-w-xl mx-auto leading-snug break-words [text-wrap:balance]">
+              {item.formula.name}
+            </h2>
+          </div>
+        </motion.div>
+
+        {/* BACK FACE */}
+        <motion.div
+          data-testid="srs-card-back"
+          animate={
+            prefersReducedMotion
+              ? { opacity: isFlipped ? 1 : 0 }
+              : undefined
+          }
+          transition={prefersReducedMotion ? { duration: 0.1 } : undefined}
+          style={{
+            backfaceVisibility: 'hidden',
+            WebkitBackfaceVisibility: 'hidden',
+            transform: prefersReducedMotion
+              ? undefined
+              : 'rotateY(180deg) translateZ(1px)',
+            pointerEvents: isFlipped ? 'auto' : 'none',
+          }}
+          className="absolute inset-0 w-full h-full rounded-[14px] studio-surface p-3 sm:p-5 flex flex-col gap-3 overflow-hidden"
+        >
+          {!prefersReducedMotion && (
+            <motion.div
+              aria-hidden="true"
+              style={{ opacity: backSheenOpacity, x: backSheenX }}
+              className="pointer-events-none absolute inset-0 z-20 flashcard-sheen will-change-transform"
+            />
+          )}
+
+          <div className="relative z-10 flex items-center justify-between gap-2 px-1 text-xs">
+            <span className="font-semibold text-[#141413] dark:text-[#F2F0E8] truncate">
+              {item.formula.name}
+            </span>
+          </div>
+
+          <div className="relative z-10 flex-1 w-full rounded-[10px] border border-black/[0.08] dark:border-white/[0.09] bg-dot-grid px-3 sm:px-6 py-4 flex flex-col items-center justify-center overflow-hidden">
+            <div
+              data-formula-scroll="true"
+              className="w-full max-w-full py-1 px-1"
+            >
+              <InteractiveFormulaCanvas
+                tokens={item.formula.tokens}
+                mode="basic"
+                placedCards={{}}
+                slotStatuses={{}}
+                activeEmptySlotId={null}
+                onDropCardToSlot={() => {}}
+                onRemoveSlotCard={() => {}}
+                previewMode={true}
+                cleanFormula={true}
+              />
+            </div>
+
+            {item.formula.description && (
+              <p className="mt-2 text-xs text-center text-[#63625E] dark:text-[#9E9C94] max-w-lg leading-relaxed line-clamp-2">
+                {item.formula.description}
+              </p>
+            )}
+          </div>
+        </motion.div>
+      </motion.button>
+    </motion.div>
+  );
 };
 
 export const SrsSessionView: React.FC<SrsSessionViewProps> = ({
@@ -130,8 +283,6 @@ export const SrsSessionView: React.FC<SrsSessionViewProps> = ({
 
   // Use dueNow first; if empty, serve waiting intra-day learning cards (Anki learn-ahead)
   const activeRef = builtQueue.dueNow[0] || builtQueue.waitingLearning[0] || null;
-  const isLearnAhead =
-    builtQueue.dueNow.length === 0 && builtQueue.waitingLearning.length > 0;
 
   const activeItem = useMemo(() => {
     if (!activeRef) return null;
@@ -164,25 +315,6 @@ export const SrsSessionView: React.FC<SrsSessionViewProps> = ({
     }
     return Math.max(0, count - builtQueue.summary.availableNewCount);
   }, [modules, scopeModuleId, scopeModuleIds, srsStore.cards, builtQueue.summary.availableNewCount]);
-
-  // Volumetric 3D flip spring
-  const flipTarget = useMotionValue(isFlipped ? 180 : 0);
-  const flipRotateY = useSpring(flipTarget, FLIP_SPRING);
-  const flipScale = useTransform(flipRotateY, [0, 90, 180], [1, 1.032, 1]);
-  const flipLiftY = useTransform(flipRotateY, [0, 90, 180], [0, -6, 0]);
-  const frontSheenOpacity = useTransform(flipRotateY, [0, 24, 65, 92], [0, 0.5, 0.8, 0]);
-  const frontSheenX = useTransform(flipRotateY, [0, 90], ['-65%', '65%']);
-  const backSheenOpacity = useTransform(flipRotateY, [88, 118, 158, 180], [0, 0.8, 0.5, 0]);
-  const backSheenX = useTransform(flipRotateY, [90, 180], ['-65%', '65%']);
-
-  useEffect(() => {
-    if (prefersReducedMotion) {
-      flipTarget.jump(isFlipped ? 180 : 0);
-      flipRotateY.jump(isFlipped ? 180 : 0);
-    } else {
-      flipTarget.set(isFlipped ? 180 : 0);
-    }
-  }, [isFlipped, prefersReducedMotion, flipTarget, flipRotateY]);
 
   const handleGrade = (rating: SrsRating) => {
     if (!activeItem || !isFlipped) return;
@@ -268,8 +400,7 @@ export const SrsSessionView: React.FC<SrsSessionViewProps> = ({
           const isOtherBtn =
             target &&
             target.tagName === 'BUTTON' &&
-            target.getAttribute('data-testid') !== 'srs-card-surface' &&
-            target.getAttribute('data-testid') !== 'srs-show-answer-btn';
+            target.getAttribute('data-testid') !== 'srs-card-surface';
           if (isOtherBtn) return;
           e.preventDefault();
           setIsFlipped(true);
@@ -303,8 +434,6 @@ export const SrsSessionView: React.FC<SrsSessionViewProps> = ({
   const totalSessionReviewed =
     sessionStats[1] + sessionStats[2] + sessionStats[3] + sessionStats[4];
 
-  const learningQueueCount =
-    builtQueue.summary.dueLearningCount + builtQueue.summary.waitingLearningCount;
   const headerTitle = scopedModule
     ? scopedModule.title
     : scopeModuleIds && scopeModuleIds.length < modules.length
@@ -322,22 +451,6 @@ export const SrsSessionView: React.FC<SrsSessionViewProps> = ({
           <h1 className="text-sm sm:text-base font-semibold tracking-tight text-[#141413] dark:text-[#F2F0E8] truncate select-text">
             {headerTitle}
           </h1>
-          <div
-            data-testid="srs-queue-counters"
-            className="flex items-center flex-wrap gap-x-1.5 gap-y-0.5 text-[11px] font-mono-tabular text-[#63625E] dark:text-[#9E9C94] mt-0.5"
-          >
-            <span className="text-[#2563EB] dark:text-[#3B82F6] font-medium whitespace-nowrap">
-              Новые: {builtQueue.summary.availableNewCount}
-            </span>
-            <span aria-hidden="true">·</span>
-            <span className="text-[#D97706] dark:text-[#F59E0B] font-medium whitespace-nowrap">
-              В работе: {learningQueueCount}
-            </span>
-            <span aria-hidden="true">·</span>
-            <span className="text-[#059669] dark:text-[#10B981] font-medium whitespace-nowrap">
-              Повтор: {builtQueue.summary.dueReviewCount}
-            </span>
-          </div>
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
@@ -476,202 +589,50 @@ export const SrsSessionView: React.FC<SrsSessionViewProps> = ({
         </div>
       ) : (
         <div className="flex-1 flex flex-col justify-center md:block space-y-4 w-full min-w-0">
-          {isLearnAhead && (
-            <div className="text-center text-[11px] font-mono-tabular text-[#D97706] dark:text-[#F59E0B]">
-              Закрепление шага обучения · досрочный повтор в рамках сессии
-            </div>
-          )}
 
           {/* 3D Flip Card Stage */}
           <div
-            className="relative w-full select-none"
+            className="relative w-full select-none grid grid-cols-1"
             style={{ perspective: '1300px' }}
           >
-            <AnimatePresence mode="wait" initial={false}>
-              <motion.div
+            <AnimatePresence initial={false}>
+              <SrsFlipCard
                 key={`${activeItem.ref.key}-${cardRenderNonce}`}
-                initial={
-                  prefersReducedMotion
-                    ? { opacity: 0 }
-                    : { opacity: 0, y: 8, scale: 0.985 }
-                }
-                animate={
-                  prefersReducedMotion
-                    ? { opacity: 1 }
-                    : { opacity: 1, y: 0, scale: 1 }
-                }
-                exit={
-                  prefersReducedMotion
-                    ? { opacity: 0 }
-                    : { opacity: 0, x: -24, scale: 0.98 }
-                }
-                transition={
-                  prefersReducedMotion ? { duration: 0.12 } : CARD_ENTER_SPRING
-                }
-                className="w-full"
-              >
-                <motion.button
-                  type="button"
-                  data-testid="srs-card-surface"
-                  data-flipped={isFlipped ? 'true' : 'false'}
-                  aria-label={
-                    isFlipped
-                      ? `Ответ: ${activeItem.formula.name}`
-                      : `Вспомните формулу: ${activeItem.formula.name}`
-                  }
-                  onClick={() => setIsFlipped((prev) => !prev)}
-                  style={{
-                    transformStyle: prefersReducedMotion ? 'flat' : 'preserve-3d',
-                    rotateY: prefersReducedMotion ? 0 : flipRotateY,
-                    scale: prefersReducedMotion ? 1 : flipScale,
-                    y: prefersReducedMotion ? 0 : flipLiftY,
-                  }}
-                  className="relative w-full min-h-[300px] sm:min-h-[340px] rounded-[14px] cursor-pointer focus:outline-none will-change-transform block text-left"
-                >
-                  {/* FRONT FACE */}
-                  <motion.div
-                    data-testid="srs-card-front"
-                    animate={
-                      prefersReducedMotion
-                        ? { opacity: isFlipped ? 0 : 1 }
-                        : undefined
-                    }
-                    transition={prefersReducedMotion ? { duration: 0.12 } : undefined}
-                    style={{
-                      backfaceVisibility: 'hidden',
-                      WebkitBackfaceVisibility: 'hidden',
-                      transform: prefersReducedMotion ? undefined : 'translateZ(1px)',
-                      pointerEvents: isFlipped ? 'none' : 'auto',
-                    }}
-                    className="absolute inset-0 w-full h-full rounded-[14px] studio-surface p-6 sm:p-10 flex flex-col justify-between text-center overflow-hidden"
-                  >
-                    {!prefersReducedMotion && (
-                      <motion.div
-                        aria-hidden="true"
-                        style={{ opacity: frontSheenOpacity, x: frontSheenX }}
-                        className="pointer-events-none absolute inset-0 flashcard-sheen will-change-transform"
-                      />
-                    )}
-
-                    <div className="relative z-10 flex items-center justify-between gap-3 text-[11px] font-mono-tabular text-[#9C9A92] dark:text-[#5E5D58]">
-                      <span className="truncate uppercase tracking-wider">
-                        {activeItem.module.title}
-                      </span>
-                      <span className="shrink-0 flex items-center gap-1.5">
-                        <span>{PHASE_LABEL_RU[activeItem.state.phase]}</span>
-                        {activeItem.formula.unit && (
-                          <>
-                            <span aria-hidden="true">·</span>
-                            <span>{activeItem.formula.unit}</span>
-                          </>
-                        )}
-                      </span>
-                    </div>
-
-                    <div className="relative z-10 my-auto py-4 flex flex-col items-center justify-center gap-2">
-                      <h2 className="text-xl sm:text-2xl font-bold text-[#141413] dark:text-[#F2F0E8] max-w-xl mx-auto leading-snug break-words [text-wrap:balance]">
-                        {activeItem.formula.name}
-                      </h2>
-                    </div>
-
-                    <div className="relative z-10 text-[11px] font-mono-tabular text-[#9C9A92] dark:text-[#5E5D58]">
-                      <span className="sm:hidden">Нажмите, чтобы проверить себя</span>
-                      <span className="hidden sm:inline">
-                        Нажмите на карточку или Пробел, чтобы увидеть формулу
-                      </span>
-                    </div>
-                  </motion.div>
-
-                  {/* BACK FACE */}
-                  <motion.div
-                    data-testid="srs-card-back"
-                    animate={
-                      prefersReducedMotion
-                        ? { opacity: isFlipped ? 1 : 0 }
-                        : undefined
-                    }
-                    transition={prefersReducedMotion ? { duration: 0.12 } : undefined}
-                    style={{
-                      backfaceVisibility: 'hidden',
-                      WebkitBackfaceVisibility: 'hidden',
-                      transform: prefersReducedMotion
-                        ? undefined
-                        : 'rotateY(180deg) translateZ(1px)',
-                      pointerEvents: isFlipped ? 'auto' : 'none',
-                    }}
-                    className="absolute inset-0 w-full h-full rounded-[14px] studio-surface p-3 sm:p-5 flex flex-col gap-3 overflow-hidden"
-                  >
-                    {!prefersReducedMotion && (
-                      <motion.div
-                        aria-hidden="true"
-                        style={{ opacity: backSheenOpacity, x: backSheenX }}
-                        className="pointer-events-none absolute inset-0 z-20 flashcard-sheen will-change-transform"
-                      />
-                    )}
-
-                    <div className="relative z-10 flex items-center justify-between gap-2 px-1 text-xs">
-                      <span className="font-semibold text-[#141413] dark:text-[#F2F0E8] truncate">
-                        {activeItem.formula.name}
-                      </span>
-                      {activeItem.state.reps > 0 && (
-                        <span className="font-mono-tabular text-[11px] text-[#9C9A92] dark:text-[#5E5D58] shrink-0">
-                          {activeItem.state.reps} повт.
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="relative z-10 flex-1 w-full rounded-[10px] border border-black/[0.08] dark:border-white/[0.09] bg-dot-grid px-3 sm:px-6 py-4 flex flex-col items-center justify-center overflow-hidden">
-                      <div
-                        data-formula-scroll="true"
-                        className="w-full max-w-full py-1 px-1"
-                      >
-                        <InteractiveFormulaCanvas
-                          tokens={activeItem.formula.tokens}
-                          mode="basic"
-                          placedCards={{}}
-                          slotStatuses={{}}
-                          activeEmptySlotId={null}
-                          onDropCardToSlot={() => {}}
-                          onRemoveSlotCard={() => {}}
-                          previewMode={true}
-                          cleanFormula={true}
-                        />
-                      </div>
-
-                      {activeItem.formula.description && (
-                        <p className="mt-2 text-xs text-center text-[#63625E] dark:text-[#9E9C94] max-w-lg leading-relaxed line-clamp-2">
-                          {activeItem.formula.description}
-                        </p>
-                      )}
-                    </div>
-                  </motion.div>
-                </motion.button>
-              </motion.div>
+                item={activeItem}
+                isFlipped={isFlipped}
+                onToggleFlip={() => setIsFlipped((prev) => !prev)}
+                prefersReducedMotion={prefersReducedMotion}
+              />
             </AnimatePresence>
           </div>
 
           {/* Anki FSRS Controls */}
-          <div className="pt-1">
-            {!isFlipped ? (
-              <div className="flex flex-col items-center gap-2.5">
-                <button
-                  type="button"
-                  data-testid="srs-show-answer-btn"
-                  onClick={() => setIsFlipped(true)}
-                  className="btn-ink w-full sm:w-auto sm:min-w-[240px] min-h-[48px] px-6 py-2.5 rounded-[10px] text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  <Eye className="w-4 h-4 shrink-0" />
-                  <span>Показать ответ</span>
-                </button>
-                <div className="hidden sm:block text-[11px] font-mono-tabular text-[#9C9A92] dark:text-[#5E5D58]">
-                  Пробел или Enter — перевернуть карточку
-                </div>
-              </div>
-            ) : (
-              <div className="space-y-2.5">
-                <div
+          <div className="pt-1 min-h-[120px] sm:min-h-[60px]">
+            <AnimatePresence initial={false}>
+              {isFlipped && (
+                <motion.div
+                  key="srs-rating-bar"
                   data-testid="srs-rating-bar"
-                  className="grid grid-cols-2 sm:grid-cols-4 gap-2"
+                  initial={
+                    prefersReducedMotion
+                      ? { opacity: 0 }
+                      : { opacity: 0, y: 8, scale: 0.97 }
+                  }
+                  animate={
+                    prefersReducedMotion
+                      ? { opacity: 1 }
+                      : { opacity: 1, y: 0, scale: 1 }
+                  }
+                  exit={
+                    prefersReducedMotion
+                      ? { opacity: 0 }
+                      : { opacity: 0, y: 4, scale: 0.98 }
+                  }
+                  transition={{
+                    duration: prefersReducedMotion ? 0.08 : 0.14,
+                    ease: FAST_EASE_OUT,
+                  }}
+                  className="grid grid-cols-2 sm:grid-cols-4 gap-2 will-change-transform"
                 >
                   <button
                     type="button"
@@ -732,28 +693,9 @@ export const SrsSessionView: React.FC<SrsSessionViewProps> = ({
                       {ratingPreviews[4].label}
                     </span>
                   </button>
-                </div>
-
-                <div className="hidden sm:flex items-center justify-center gap-2 text-[11px] font-mono-tabular text-[#9C9A92] dark:text-[#5E5D58]">
-                  <span>1 Снова</span>
-                  <span aria-hidden="true">·</span>
-                  <span>2 Трудно</span>
-                  <span aria-hidden="true">·</span>
-                  <span>3 / Пробел Хорошо</span>
-                  <span aria-hidden="true">·</span>
-                  <span>4 Легко</span>
-                  {activeItem.state.stability > 0 && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span>
-                        Стабильность:{' '}
-                        {formatSrsIntervalRu(activeItem.state.stability * 86_400_000)}
-                      </span>
-                    </>
-                  )}
-                </div>
-              </div>
-            )}
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
         </div>
       )}

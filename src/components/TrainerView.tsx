@@ -759,7 +759,6 @@ export const TrainerView: React.FC<TrainerViewProps> = ({
           <FlashcardDeck
             formulas={module.formulas}
             currentIndex={currentIndex}
-            moduleTitle={module.title}
             isFlipped={isFlipped}
             onToggleFlip={() => setIsFlipped((prev) => !prev)}
             onSwipeDismiss={(_dir, exitVector, promoteProgress) => {
