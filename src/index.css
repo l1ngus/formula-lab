@@ -1,0 +1,594 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+@custom-variant hover {
+  @media (hover: hover) and (pointer: fine) {
+    &:hover {
+      @slot;
+    }
+  }
+}
+
+@layer base {
+  :root {
+    --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-math: 'Lora', Georgia, serif;
+    --font-mono: 'JetBrains Mono', monospace;
+
+    /* Tactile Scientific Studio — Warm Alabaster / Paper (Light) */
+    --bg-canvas: #F6F5F1;
+    --bg-surface: #FFFFFF;
+    --bg-elevated: #FFFFFF;
+    --bg-recessed: #ECEAE4;
+    --bg-chrome: rgba(246, 245, 241, 0.82);
+
+    --text-primary: #141413;
+    --text-secondary: #63625E;
+    --text-muted: #9C9A92;
+
+    --cta-bg: #181816;
+    --cta-text: #F6F5F1;
+
+    --accent-cobalt: #2563EB;
+    --accent-ochre: #D97706;
+    --accent-emerald: #059669;
+    --accent-coral: #E11D48;
+
+    color-scheme: light;
+
+    /* Safe Area & Mobile Shell Geometry */
+    --safe-top: env(safe-area-inset-top, 0px);
+    --safe-right: env(safe-area-inset-right, 0px);
+    --safe-bottom: env(safe-area-inset-bottom, 0px);
+    --safe-left: env(safe-area-inset-left, 0px);
+
+    --mobile-tabbar-height: 58px;
+    --mobile-tabbar-bottom: max(12px, calc(var(--safe-bottom) - 10px));
+    --mobile-tabbar-clearance: calc(76px + var(--safe-bottom));
+
+    /* Emil Kowalski Easing Curves */
+    --ease-snappy: cubic-bezier(0.16, 1, 0.3, 1);
+    --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+    --ease-flip: cubic-bezier(0.22, 1, 0.36, 1);
+    --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  }
+
+  @media (max-width: 767px) and (max-height: 450px) and (orientation: landscape) {
+    :root {
+      --mobile-tabbar-height: 50px;
+      --mobile-tabbar-bottom: max(8px, calc(var(--safe-bottom) - 10px));
+    }
+  }
+
+  .dark {
+    color-scheme: dark;
+
+    /* Tactile Scientific Studio — Warm Carbon / Obsidian (Dark) */
+    --bg-canvas: #0C0C0B;
+    --bg-surface: #141413;
+    --bg-elevated: #1D1D1B;
+    --bg-recessed: #080807;
+    --bg-chrome: rgba(18, 18, 17, 0.82);
+
+    --text-primary: #F2F0E8;
+    --text-secondary: #9E9C94;
+    --text-muted: #5E5D58;
+
+    --cta-bg: #F2F0E8;
+    --cta-text: #141413;
+
+    --accent-cobalt: #3B82F6;
+    --accent-ochre: #F59E0B;
+    --accent-emerald: #10B981;
+    --accent-coral: #F43F5E;
+  }
+
+  html {
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    overflow-x: clip;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    -webkit-tap-highlight-color: transparent;
+    user-select: text;
+    min-height: 100vh;
+    min-height: 100dvh;
+    overflow-x: clip;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+  }
+
+  button,
+  [role="button"],
+  [role="tab"],
+  nav,
+  .ui-control {
+    user-select: none;
+    -webkit-user-select: none;
+    touch-action: manipulation;
+  }
+
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  select,
+  summary {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent-cobalt) !important;
+    outline-offset: 2px !important;
+  }
+}
+
+.font-math {
+  font-family: var(--font-math);
+}
+
+.font-mono-tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Tactile Scientific Studio Surfaces & Shadows                              */
+/* -------------------------------------------------------------------------- */
+
+.studio-surface {
+  background-color: #FFFFFF;
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.04),
+    0 0 0 1px rgba(0, 0, 0, 0.06);
+}
+
+.dark .studio-surface {
+  background-color: #141413;
+  box-shadow:
+    0 2px 8px rgba(0, 0, 0, 0.4),
+    0 0 0 1px rgba(255, 255, 255, 0.07),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.06);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .studio-card-hover {
+    transition:
+      box-shadow 150ms cubic-bezier(0.16, 1, 0.3, 1),
+      background-color 150ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .studio-card-hover:hover {
+    box-shadow:
+      0 6px 16px -4px rgba(20, 20, 19, 0.07),
+      0 2px 4px -1px rgba(20, 20, 19, 0.04),
+      0 0 0 1px rgba(20, 20, 19, 0.12);
+  }
+
+  .dark .studio-card-hover:hover {
+    box-shadow:
+      0 8px 22px -4px rgba(0, 0, 0, 0.55),
+      0 0 0 1px rgba(255, 255, 255, 0.13),
+      inset 0 1px 0 0 rgba(255, 255, 255, 0.09);
+  }
+}
+
+/* Engineering Dot Grid Pattern (1px dots, 16px step, 0.07 light / 0.05 dark) */
+.bg-dot-grid {
+  background-image: radial-gradient(
+    circle,
+    rgba(20, 20, 19, 0.07) 1px,
+    transparent 1px
+  );
+  background-size: 16px 16px;
+}
+
+.dark .bg-dot-grid {
+  background-image: radial-gradient(
+    circle,
+    rgba(242, 240, 232, 0.05) 1px,
+    transparent 1px
+  );
+  background-size: 16px 16px;
+}
+
+/* Tactile Keycap Physics (Keycap Feel) */
+.tactile-key {
+  background-color: #FFFFFF;
+  color: #141413;
+  box-shadow:
+    0 2px 0 0 rgba(0, 0, 0, 0.08),
+    0 0 0 1px rgba(0, 0, 0, 0.08);
+  transition:
+    transform 100ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 100ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 140ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 140ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.dark .tactile-key {
+  background-color: #1E1E1C;
+  color: #F2F0E8;
+  box-shadow:
+    0 2px 0 0 rgba(0, 0, 0, 0.6),
+    0 0 0 1px rgba(255, 255, 255, 0.09),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.08);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .tactile-key:hover:not(:disabled) {
+    background-color: #FAF9F6;
+    box-shadow:
+      0 2px 0 0 rgba(37, 99, 235, 0.18),
+      0 0 0 1px rgba(37, 99, 235, 0.45);
+  }
+
+  .dark .tactile-key:hover:not(:disabled) {
+    background-color: #252522;
+    box-shadow:
+      0 2px 0 0 rgba(0, 0, 0, 0.7),
+      0 0 0 1px rgba(59, 130, 246, 0.5),
+      inset 0 1px 0 0 rgba(255, 255, 255, 0.11);
+  }
+}
+
+.tactile-key:active:not(:disabled) {
+  transform: translateY(1px);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.1);
+}
+
+.dark .tactile-key:active:not(:disabled) {
+  transform: translateY(1px);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12);
+}
+
+/* Tactile Operator Keycap (Warm Ochre / Amber) */
+.tactile-key-op {
+  background-color: rgba(245, 158, 11, 0.1);
+  color: #B45309;
+  box-shadow:
+    0 2px 0 0 rgba(217, 119, 6, 0.16),
+    0 0 0 1px rgba(245, 158, 11, 0.28);
+  transition:
+    transform 100ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 100ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 140ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.dark .tactile-key-op {
+  background-color: rgba(245, 158, 11, 0.11);
+  color: #FBBF24;
+  box-shadow:
+    0 2px 0 0 rgba(0, 0, 0, 0.6),
+    0 0 0 1px rgba(245, 158, 11, 0.26),
+    inset 0 1px 0 0 rgba(251, 191, 36, 0.08);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .tactile-key-op:hover:not(:disabled) {
+    background-color: rgba(245, 158, 11, 0.16);
+    box-shadow:
+      0 2px 0 0 rgba(217, 119, 6, 0.24),
+      0 0 0 1px rgba(217, 119, 6, 0.5);
+  }
+
+  .dark .tactile-key-op:hover:not(:disabled) {
+    background-color: rgba(245, 158, 11, 0.17);
+    box-shadow:
+      0 2px 0 0 rgba(0, 0, 0, 0.7),
+      0 0 0 1px rgba(245, 158, 11, 0.45),
+      inset 0 1px 0 0 rgba(251, 191, 36, 0.12);
+  }
+}
+
+.tactile-key-op:active:not(:disabled) {
+  transform: translateY(1px);
+  box-shadow: 0 0 0 1px rgba(217, 119, 6, 0.32);
+}
+
+.dark .tactile-key-op:active:not(:disabled) {
+  transform: translateY(1px);
+  box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.32);
+}
+
+/* High-Contrast Monochrome CTA ("Ink & Paper") */
+.btn-ink {
+  background-color: #181816;
+  color: #F6F5F1;
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  transition:
+    transform 120ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 140ms cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 140ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.dark .btn-ink {
+  background-color: #F2F0E8;
+  color: #141413;
+  box-shadow:
+    0 1px 3px rgba(0, 0, 0, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.6);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .btn-ink:hover:not(:disabled) {
+    background-color: #2A2A27;
+  }
+
+  .dark .btn-ink:hover:not(:disabled) {
+    background-color: #FFFFFF;
+  }
+}
+
+.btn-ink:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+/* Recessed Wells & Empty Formula Slots */
+.recessed-well {
+  background-color: #ECEAE4;
+  box-shadow:
+    inset 0 1px 2px rgba(0, 0, 0, 0.06),
+    0 0 0 1px rgba(0, 0, 0, 0.05);
+}
+
+.dark .recessed-well {
+  background-color: #080807;
+  box-shadow:
+    inset 0 1px 3px rgba(0, 0, 0, 0.55),
+    0 0 0 1px rgba(255, 255, 255, 0.05);
+}
+
+.recessed-slot {
+  background-color: #ECEAE4;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.06);
+  border: 1px dashed rgba(20, 20, 19, 0.22);
+}
+
+.dark .recessed-slot {
+  background-color: #080807;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.5);
+  border: 1px dashed rgba(242, 240, 232, 0.2);
+}
+
+/* Thin macOS-style scrollbars on desktop */
+.custom-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(156, 154, 146, 0.35) transparent;
+}
+
+.custom-scrollbar::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  background-color: rgba(156, 154, 146, 0.35);
+  border-radius: 9999px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+    background-color: rgba(156, 154, 146, 0.6);
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Micro-Animations (Strictly per emil-design-eng)                           */
+/* -------------------------------------------------------------------------- */
+
+/* Error verification shake: ±4px horizontal vibration in 250ms */
+@keyframes shake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-4px); }
+  40% { transform: translateX(4px); }
+  60% { transform: translateX(-3px); }
+  80% { transform: translateX(3px); }
+}
+
+.animate-shake {
+  animation: shake 250ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+/* Tile placement into slot: subtle spring pop from scale(0.92) to scale(1) */
+@keyframes slotPop {
+  0% {
+    opacity: 0.65;
+    transform: scale(0.92);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.animate-slot-pop {
+  animation: slotPop 150ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Smooth Constructor Caret Blink */
+@keyframes caretPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.2; }
+}
+
+.animate-caret {
+  animation: caretPulse 1.15s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Horizontal Scrollbar Suppression (Tag Filter Bar)                         */
+/* -------------------------------------------------------------------------- */
+
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Apple-style Floating Oval Glass Tab Bar (Mobile)                          */
+/* -------------------------------------------------------------------------- */
+
+.mobile-tabbar-dock {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: var(--mobile-tabbar-bottom);
+  padding-left: max(12px, var(--safe-left));
+  padding-right: max(12px, var(--safe-right));
+  transform: translate3d(0, 0, 0);
+  transition:
+    transform 200ms var(--ease-out),
+    opacity 180ms var(--ease-out);
+  will-change: transform, opacity;
+}
+
+.mobile-tabbar-dock[data-keyboard-open="true"] {
+  opacity: 0;
+  pointer-events: none;
+  transform: translate3d(0, calc(100% + 32px), 0);
+}
+
+.apple-tab-bar {
+  background-color: rgba(246, 245, 241, 0.78);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: blur(24px) saturate(180%);
+  box-shadow:
+    0 12px 32px -6px rgba(20, 20, 19, 0.14),
+    0 4px 12px -2px rgba(20, 20, 19, 0.06),
+    0 0 0 1px rgba(20, 20, 19, 0.08),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.92),
+    inset 0 -1px 0 0 rgba(20, 20, 19, 0.03);
+}
+
+.dark .apple-tab-bar {
+  background-color: rgba(24, 24, 22, 0.78);
+  box-shadow:
+    0 16px 36px -6px rgba(0, 0, 0, 0.68),
+    0 4px 14px -2px rgba(0, 0, 0, 0.45),
+    0 0 0 1px rgba(255, 255, 255, 0.12),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.16),
+    inset 0 -1px 0 0 rgba(255, 255, 255, 0.03);
+}
+
+.apple-tab-pill {
+  background-color: rgba(255, 255, 255, 0.94);
+  box-shadow:
+    0 2px 8px -1px rgba(20, 20, 19, 0.09),
+    0 1px 2px rgba(20, 20, 19, 0.05),
+    0 0 0 1px rgba(20, 20, 19, 0.05),
+    inset 0 1px 0 0 rgba(255, 255, 255, 1);
+  transition: transform 260ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.dark .apple-tab-pill {
+  background-color: rgba(255, 255, 255, 0.13);
+  box-shadow:
+    0 2px 10px -1px rgba(0, 0, 0, 0.4),
+    0 0 0 1px rgba(255, 255, 255, 0.08),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.16);
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Flashcard Deck Elevation Shadow & 3D Specular Sheen                       */
+/* -------------------------------------------------------------------------- */
+
+.flashcard-lift-shadow {
+  background: radial-gradient(
+    ellipse at 50% 60%,
+    rgba(20, 20, 19, 0.16) 0%,
+    rgba(20, 20, 19, 0.06) 48%,
+    transparent 74%
+  );
+}
+
+.dark .flashcard-lift-shadow {
+  background: radial-gradient(
+    ellipse at 50% 60%,
+    rgba(0, 0, 0, 0.72) 0%,
+    rgba(0, 0, 0, 0.32) 50%,
+    transparent 76%
+  );
+}
+
+.flashcard-sheen {
+  background: linear-gradient(
+    112deg,
+    transparent 18%,
+    rgba(255, 255, 255, 0.42) 48%,
+    rgba(255, 255, 255, 0.1) 58%,
+    transparent 80%
+  );
+}
+
+.dark .flashcard-sheen {
+  background: linear-gradient(
+    112deg,
+    transparent 18%,
+    rgba(242, 240, 232, 0.12) 48%,
+    rgba(242, 240, 232, 0.03) 58%,
+    transparent 80%
+  );
+}
+
+/* Modal entrance animations (compositor-only: opacity + transform, never scale(0)) */
+@keyframes modalBackdropIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes modalPanelIn {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-modal-backdrop {
+  animation: modalBackdropIn 180ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+
+.animate-modal-panel {
+  animation: modalPanelIn 220ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-shake,
+  .animate-slot-pop,
+  .animate-caret,
+  .animate-modal-panel {
+    animation: none !important;
+  }
+
+  .animate-modal-backdrop {
+    animation-duration: 120ms;
+  }
+
+  .apple-tab-pill {
+    transition: none !important;
+  }
+
+  .mobile-tabbar-dock {
+    transition: opacity 120ms ease !important;
+  }
+
+  .mobile-tabbar-dock[data-keyboard-open="true"] {
+    transform: translate3d(0, 0, 0);
+  }
+}

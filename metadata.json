@@ -1,0 +1,6 @@
+{
+  "name": "FormulaLab",
+  "description": "Интерактивное веб-приложение для заучивания физических и математических формул методом активного конструирования (Drag-and-Drop).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
