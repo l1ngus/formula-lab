@@ -422,7 +422,11 @@ export const FormulaConstructorView: React.FC<FormulaConstructorViewProps> = ({
 
   const handleSaveFormula = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!currentModule) return;
+    if (!currentModule) {
+      setIsCreatingModule(true);
+      setStatusMessage('Сначала создайте модуль');
+      return;
+    }
 
     const trimmedName = formulaName.trim();
     if (!trimmedName) {
@@ -460,6 +464,7 @@ export const FormulaConstructorView: React.FC<FormulaConstructorViewProps> = ({
       description: '',
       formulas: [],
       isCustom: true,
+      source: 'local',
     };
     onCreateModule(created);
     setSelectedModuleId(created.id);
@@ -666,11 +671,15 @@ export const FormulaConstructorView: React.FC<FormulaConstructorViewProps> = ({
                   onChange={(e) => setSelectedModuleId(e.target.value)}
                   className="w-full min-h-[44px] md:min-h-[40px] px-3 py-1.5 text-base md:text-xs rounded-[10px] recessed-well text-[#141413] dark:text-[#F2F0E8] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/30"
                 >
-                  {modules.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.title} ({m.formulas.length})
-                    </option>
-                  ))}
+                  {modules.length === 0 ? (
+                    <option value="">Создайте модуль (+)</option>
+                  ) : (
+                    modules.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.title} ({m.formulas.length})
+                      </option>
+                    ))
+                  )}
                 </select>
                 <button
                   type="button"

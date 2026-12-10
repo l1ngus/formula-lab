@@ -31,7 +31,10 @@ import {
   normalizeTags,
 } from '../utils/moduleTags';
 import { ImportExportSheet } from './ImportExportSheet';
-import { LibrarySessionState } from './LibraryCatalogPanel';
+import {
+  LibrarySessionState,
+  LibrarySyncSummary,
+} from './LibraryCatalogPanel';
 import { ResponsiveModal } from './ResponsiveModal';
 
 interface ModuleDashboardViewProps {
@@ -50,6 +53,8 @@ interface ModuleDashboardViewProps {
   ) => void;
   onOpenConstructor: (moduleId?: string) => void;
   onImportModules: (imported: FormulaModule[]) => void;
+  onSyncLibrary: (remoteModules: FormulaModule[]) => LibrarySyncSummary;
+  onDeleteModules: (moduleIds: string[]) => void;
   onOpenLibrary: () => void;
   library: LibrarySessionState;
   onUpdateModuleMeta: (
@@ -60,7 +65,6 @@ interface ModuleDashboardViewProps {
     tags: string[]
   ) => void;
   onDeleteModule: (moduleId: string) => void;
-  onResetAllData: () => void;
   srsStore: SrsStoreState;
   onStartSrs: (moduleId?: string) => void;
   onImportSrs?: (srs: SrsStoreState) => void;
@@ -73,11 +77,12 @@ export const ModuleDashboardView: React.FC<ModuleDashboardViewProps> = ({
   onStartModule,
   onOpenConstructor,
   onImportModules,
+  onSyncLibrary,
+  onDeleteModules,
   onOpenLibrary,
   library,
   onUpdateModuleMeta,
   onDeleteModule,
-  onResetAllData,
   srsStore,
   onStartSrs,
   onImportSrs,
@@ -450,6 +455,8 @@ export const ModuleDashboardView: React.FC<ModuleDashboardViewProps> = ({
         onClose={() => setIsIOPanelOpen(false)}
         modules={modules}
         onImportModules={onImportModules}
+        onSyncLibrary={onSyncLibrary}
+        onDeleteModules={onDeleteModules}
         srsStore={srsStore}
         onImportSrs={onImportSrs}
         library={library}
@@ -671,7 +678,7 @@ export const ModuleDashboardView: React.FC<ModuleDashboardViewProps> = ({
         <div className="rounded-[14px] studio-surface p-10 text-center">
           <Layers className="w-6 h-6 text-[#9C9A92] dark:text-[#5E5D58] mx-auto mb-2" />
           <p className="text-xs text-[#63625E] dark:text-[#9E9C94] mb-4">
-            Модулей пока нет. Откройте конструктор или восстановите пример.
+            Модулей пока нет. Загрузите их из библиотеки или создайте в конструкторе.
           </p>
           <div className="flex flex-wrap items-center justify-center gap-2">
             <button
@@ -688,13 +695,6 @@ export const ModuleDashboardView: React.FC<ModuleDashboardViewProps> = ({
               className="tactile-key inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-1.5 text-xs font-medium rounded-[10px]"
             >
               <span>Открыть конструктор</span>
-            </button>
-            <button
-              type="button"
-              onClick={onResetAllData}
-              className="tactile-key inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-1.5 text-xs font-medium rounded-[10px]"
-            >
-              <span>Восстановить пример</span>
             </button>
           </div>
         </div>

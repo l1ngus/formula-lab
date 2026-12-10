@@ -3,6 +3,7 @@ import { FormulaModule } from '../types/formula';
 import {
   LibraryCatalogPanel,
   LibrarySessionState,
+  LibrarySyncSummary,
 } from './LibraryCatalogPanel';
 import { ResponsiveModal } from './ResponsiveModal';
 
@@ -12,6 +13,8 @@ interface LibraryModalProps {
   localModules: FormulaModule[];
   library: LibrarySessionState;
   onImportModules: (imported: FormulaModule[]) => void;
+  onSyncLibrary: (remoteModules: FormulaModule[]) => LibrarySyncSummary;
+  onDeleteModules: (moduleIds: string[]) => void;
 }
 
 export const LibraryModal: React.FC<LibraryModalProps> = ({
@@ -20,6 +23,8 @@ export const LibraryModal: React.FC<LibraryModalProps> = ({
   localModules,
   library,
   onImportModules,
+  onSyncLibrary,
+  onDeleteModules,
 }) => {
   return (
     <ResponsiveModal
@@ -36,6 +41,8 @@ export const LibraryModal: React.FC<LibraryModalProps> = ({
           localModules={localModules}
           library={library}
           onImportModules={onImportModules}
+          onSyncLibrary={onSyncLibrary}
+          onDeleteModules={onDeleteModules}
         />
       </div>
     </ResponsiveModal>

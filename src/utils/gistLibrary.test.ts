@@ -3,9 +3,14 @@ import assert from 'node:assert/strict';
 import { FormulaModule } from '../types/formula';
 import { fetchModulesFromGist, normalizeGistRawUrl } from './gistLibrary';
 import {
+  areModuleContentsEqual,
   findMatchingModuleIndex,
+  findRemovedLibraryModules,
   formatImportResultRu,
+  formatSyncResultRu,
   mergeImportedModules,
+  syncLibraryModules,
+  tagMatchingLibraryModules,
 } from './moduleIO';
 
 const SAMPLE_COMMIT_HASH = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
@@ -331,4 +336,197 @@ test('mergeImportedModules and findMatchingModuleIndex match by id or case-insen
   );
   assert.equal(formatImportResultRu(3, 0), 'Добавлено: 3 модуля');
   assert.equal(formatImportResultRu(0, 2), 'Обновлено: 2 модуля');
+  assert.equal(
+    formatImportResultRu(1, 1, 1),
+    'Добавлено: 1 модуль · Обновлено: 1 модуль · Удалено: 1 модуль'
+  );
+  assert.equal(
+    formatSyncResultRu(0, 0, 0),
+    'Библиотека актуальна — изменений нет'
+  );
+  assert.equal(formatSyncResultRu(0, 0, 2), 'Удалено: 2 модуля');
 });
+
+test('syncLibraryModules adds, updates, deletes missing library modules, and preserves local modules', () => {
+  const existing: FormulaModule[] = [
+    {
+      id: 'mod-kinematics',
+      title: 'Кинематика (Пример)',
+      category: 'Пример',
+      description: 'Встроенный пример',
+      tags: ['Механика'],
+      formulas: [],
+    },
+    {
+      id: 'mod-custom-123',
+      title: 'Мои формулы',
+      category: 'Физика',
+      description: 'Личный модуль',
+      tags: [],
+      formulas: [],
+      isCustom: true,
+      source: 'local',
+    },
+    {
+      id: 'local-dyn',
+      title: 'Динамика',
+      category: 'Физика',
+      description: 'Старая версия динамики',
+      tags: ['Механика'],
+      formulas: [
+        {
+          id: 'f1',
+          name: 'F = ma',
+          tokens: [{ id: 'old-t1', type: 'variable', value: 'F' }],
+        },
+      ],
+      source: 'library',
+    },
+    {
+      id: 'lib-elec',
+      title: 'Электростатика',
+      category: 'Физика',
+      description: 'Будет удалён из библиотеки',
+      tags: ['Электричество'],
+      formulas: [],
+      source: 'library',
+    },
+    {
+      id: 'lib-unchanged',
+      title: 'Оптика',
+      category: 'Физика',
+      description: 'Без изменений',
+      tags: ['Оптика'],
+      formulas: [
+        {
+          id: 'opt-1',
+          name: 'Формула линзы',
+          tokens: [{ id: 'old-opt-t1', type: 'variable', value: 'D' }],
+        },
+      ],
+      source: 'library',
+    },
+  ];
+
+  const remote: FormulaModule[] = [
+    {
+      id: 'gist-dyn',
+      title: 'Динамика',
+      category: 'Физика',
+      description: 'Обновлённая версия динамики',
+      tags: ['Механика', 'ЕГЭ'],
+      formulas: [
+        {
+          id: 'f1',
+          name: 'F = ma',
+          tokens: [{ id: 'new-t1', type: 'variable', value: 'F' }],
+        },
+      ],
+    },
+    {
+      id: 'gist-unchanged',
+      title: 'Оптика',
+      category: 'Физика',
+      description: 'Без изменений',
+      tags: ['Оптика'],
+      formulas: [
+        {
+          id: 'opt-1',
+          name: 'Формула линзы',
+          tokens: [{ id: 'random-new-id', type: 'variable', value: 'D' }],
+        },
+      ],
+    },
+    {
+      id: 'gist-thermo',
+      title: 'Термодинамика',
+      category: 'Физика',
+      description: 'Новый модуль в библиотеке',
+      tags: ['МКТ'],
+      formulas: [],
+    },
+  ];
+
+  const removedBeforeSync = findRemovedLibraryModules(existing, remote);
+  assert.deepEqual(
+    removedBeforeSync.map((m) => m.id),
+    ['lib-elec']
+  );
+
+  const result = syncLibraryModules(existing, remote);
+  assert.equal(result.addedCount, 1);
+  assert.equal(result.updatedCount, 1);
+  assert.equal(result.removedCount, 1);
+  assert.deepEqual(result.removedModuleIds, ['lib-elec']);
+
+  const titles = result.modules.map((m) => m.title);
+  assert.deepEqual(titles, [
+    'Кинематика (Пример)',
+    'Мои формулы',
+    'Динамика',
+    'Оптика',
+    'Термодинамика',
+  ]);
+
+  const syncedDyn = result.modules.find((m) => m.title === 'Динамика');
+  assert.equal(syncedDyn?.id, 'local-dyn');
+  assert.equal(syncedDyn?.source, 'library');
+  assert.equal(syncedDyn?.description, 'Обновлённая версия динамики');
+
+  const syncedThermo = result.modules.find((m) => m.title === 'Термодинамика');
+  assert.equal(syncedThermo?.source, 'library');
+
+  assert.equal(areModuleContentsEqual(existing[4], remote[1]), true);
+  assert.equal(areModuleContentsEqual(existing[2], remote[0]), false);
+});
+
+test('tagMatchingLibraryModules tags legacy library modules while skipping builtin and custom modules', () => {
+  const existing: FormulaModule[] = [
+    {
+      id: 'mod-kinematics',
+      title: 'Кинематика (Пример)',
+      category: 'Пример',
+      description: '',
+      formulas: [],
+    },
+    {
+      id: 'mod-custom-999',
+      title: 'Динамика',
+      category: 'Личный',
+      description: '',
+      formulas: [],
+      isCustom: true,
+    },
+    {
+      id: 'mod-dynamics',
+      title: 'Динамика',
+      category: 'Физика',
+      description: '',
+      formulas: [],
+      isCustom: true,
+    },
+  ];
+
+  const remote: FormulaModule[] = [
+    {
+      id: 'mod-kinematics',
+      title: 'Кинематика (Пример)',
+      category: 'Пример',
+      description: '',
+      formulas: [],
+    },
+    {
+      id: 'mod-dynamics',
+      title: 'Динамика',
+      category: 'Физика',
+      description: '',
+      formulas: [],
+    },
+  ];
+
+  const tagged = tagMatchingLibraryModules(existing, remote);
+  assert.equal(tagged[0].source, undefined);
+  assert.equal(tagged[1].source, undefined);
+  assert.equal(tagged[2].source, 'library');
+});
+

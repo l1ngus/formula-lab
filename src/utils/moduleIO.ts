@@ -277,6 +277,63 @@ export interface MergeModulesResult {
   updatedCount: number;
 }
 
+export interface SyncLibraryModulesResult {
+  modules: FormulaModule[];
+  addedCount: number;
+  updatedCount: number;
+  removedCount: number;
+  removedModuleIds: string[];
+}
+
+function areTokensEqual(a: FormulaToken[], b: FormulaToken[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const ta = a[i];
+    const tb = b[i];
+    if (ta.type !== tb.type) return false;
+    if ((ta.value ?? '') !== (tb.value ?? '')) return false;
+    if ((ta.sub ?? '') !== (tb.sub ?? '')) return false;
+    if ((ta.exp ?? '') !== (tb.exp ?? '')) return false;
+    if (ta.type === 'fraction') {
+      if (!areTokensEqual(ta.numerator ?? [], tb.numerator ?? [])) return false;
+      if (!areTokensEqual(ta.denominator ?? [], tb.denominator ?? [])) return false;
+    } else if (ta.type === 'sqrt') {
+      if (!areTokensEqual(ta.radicand ?? [], tb.radicand ?? [])) return false;
+    }
+  }
+  return true;
+}
+
+export function areModuleContentsEqual(
+  a: FormulaModule,
+  b: FormulaModule
+): boolean {
+  if (a.title.trim() !== b.title.trim()) return false;
+  if (a.category.trim() !== b.category.trim()) return false;
+  if (a.description.trim() !== b.description.trim()) return false;
+
+  const tagsA = normalizeTags(a.tags);
+  const tagsB = normalizeTags(b.tags);
+  if (tagsA.length !== tagsB.length) return false;
+  for (let i = 0; i < tagsA.length; i += 1) {
+    if (tagsA[i] !== tagsB[i]) return false;
+  }
+
+  if (a.formulas.length !== b.formulas.length) return false;
+  for (let i = 0; i < a.formulas.length; i += 1) {
+    const fa = a.formulas[i];
+    const fb = b.formulas[i];
+    if (fa.name.trim() !== fb.name.trim()) return false;
+    if ((fa.description?.trim() ?? '') !== (fb.description?.trim() ?? '')) {
+      return false;
+    }
+    if ((fa.unit?.trim() ?? '') !== (fb.unit?.trim() ?? '')) return false;
+    if (!areTokensEqual(fa.tokens, fb.tokens)) return false;
+  }
+
+  return true;
+}
+
 /**
  * Merges imported modules into an existing collection:
  * - Overwrites matching modules (by `id` or case-insensitive `title`), preserving local `id`.
@@ -293,7 +350,12 @@ export function mergeImportedModules(
   for (const imp of imported) {
     const existingIdx = findMatchingModuleIndex(next, imp);
     if (existingIdx >= 0) {
-      next[existingIdx] = { ...imp, id: next[existingIdx].id };
+      const preservedSource = imp.source ?? next[existingIdx].source;
+      next[existingIdx] = {
+        ...imp,
+        id: next[existingIdx].id,
+        ...(preservedSource ? { source: preservedSource } : {}),
+      };
       updatedCount += 1;
     } else {
       next.push(imp);
@@ -305,21 +367,133 @@ export function mergeImportedModules(
 }
 
 /**
+ * Returns local modules originating from the remote library that are no longer
+ * present in the latest fetched library catalog.
+ */
+export function findRemovedLibraryModules(
+  existing: FormulaModule[],
+  remoteLibraryModules: FormulaModule[]
+): FormulaModule[] {
+  return existing.filter(
+    (m) =>
+      m.source === 'library' &&
+      findMatchingModuleIndex(remoteLibraryModules, m) === -1
+  );
+}
+
+/**
+ * Backfills `source: 'library'` on previously imported local modules that match
+ * the remote library catalog (skipping built-in starter and custom constructor modules).
+ */
+export function tagMatchingLibraryModules(
+  existing: FormulaModule[],
+  remoteLibraryModules: FormulaModule[]
+): FormulaModule[] {
+  if (remoteLibraryModules.length === 0) return existing;
+  let changed = false;
+  const next = existing.map((mod) => {
+    if (
+      mod.source !== undefined ||
+      mod.id === 'mod-kinematics' ||
+      mod.id.startsWith('mod-custom-')
+    ) {
+      return mod;
+    }
+    if (findMatchingModuleIndex(remoteLibraryModules, mod) >= 0) {
+      changed = true;
+      return { ...mod, source: 'library' as const };
+    }
+    return mod;
+  });
+  return changed ? next : existing;
+}
+
+/**
+ * Full library synchronization:
+ * - Refreshes/updates matching local modules from the remote catalog.
+ * - Appends newly discovered remote modules (marked `source: 'library'`).
+ * - Removes local `source: 'library'` modules no longer present in the remote catalog.
+ * - Preserves local/custom modules untouched.
+ */
+export function syncLibraryModules(
+  existing: FormulaModule[],
+  remoteLibraryModules: FormulaModule[]
+): SyncLibraryModulesResult {
+  const removedModuleIds: string[] = [];
+  const kept: FormulaModule[] = [];
+
+  for (const mod of existing) {
+    if (
+      mod.source === 'library' &&
+      findMatchingModuleIndex(remoteLibraryModules, mod) === -1
+    ) {
+      removedModuleIds.push(mod.id);
+    } else {
+      kept.push(mod);
+    }
+  }
+
+  let addedCount = 0;
+  let updatedCount = 0;
+
+  for (const remote of remoteLibraryModules) {
+    const libraryMod: FormulaModule = { ...remote, source: 'library' };
+    const existingIdx = findMatchingModuleIndex(kept, libraryMod);
+    if (existingIdx >= 0) {
+      const current = kept[existingIdx];
+      if (!areModuleContentsEqual(current, libraryMod)) {
+        updatedCount += 1;
+      }
+      kept[existingIdx] = {
+        ...libraryMod,
+        id: current.id,
+      };
+    } else {
+      kept.push(libraryMod);
+      addedCount += 1;
+    }
+  }
+
+  return {
+    modules: kept,
+    addedCount,
+    updatedCount,
+    removedCount: removedModuleIds.length,
+    removedModuleIds,
+  };
+}
+
+/**
  * Formats a concise Russian confirmation message for library/JSON import counts.
  */
 export function formatImportResultRu(
   addedCount: number,
-  updatedCount: number
+  updatedCount: number,
+  removedCount = 0
 ): string {
-  if (addedCount > 0 && updatedCount > 0) {
-    return `Добавлено: ${formatModuleCountRu(addedCount)} · Обновлено: ${formatModuleCountRu(updatedCount)}`;
-  }
+  const parts: string[] = [];
   if (addedCount > 0) {
-    return `Добавлено: ${formatModuleCountRu(addedCount)}`;
+    parts.push(`Добавлено: ${formatModuleCountRu(addedCount)}`);
   }
   if (updatedCount > 0) {
-    return `Обновлено: ${formatModuleCountRu(updatedCount)}`;
+    parts.push(`Обновлено: ${formatModuleCountRu(updatedCount)}`);
   }
-  return 'Изменений не внесено';
+  if (removedCount > 0) {
+    parts.push(`Удалено: ${formatModuleCountRu(removedCount)}`);
+  }
+  return parts.length > 0 ? parts.join(' · ') : 'Изменений не внесено';
 }
 
+/**
+ * Formats a concise Russian confirmation message for full library sync.
+ */
+export function formatSyncResultRu(
+  addedCount: number,
+  updatedCount: number,
+  removedCount: number
+): string {
+  if (addedCount === 0 && updatedCount === 0 && removedCount === 0) {
+    return 'Библиотека актуальна — изменений нет';
+  }
+  return formatImportResultRu(addedCount, updatedCount, removedCount);
+}

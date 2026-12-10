@@ -21,6 +21,7 @@ import { IOSSegmentedControl } from './ios/IOSPrimitives';
 import {
   LibraryCatalogPanel,
   LibrarySessionState,
+  LibrarySyncSummary,
 } from './LibraryCatalogPanel';
 import { ResponsiveModal } from './ResponsiveModal';
 
@@ -29,6 +30,8 @@ interface ImportExportSheetProps {
   onClose: () => void;
   modules: FormulaModule[];
   onImportModules: (imported: FormulaModule[]) => void;
+  onSyncLibrary?: (remoteModules: FormulaModule[]) => LibrarySyncSummary;
+  onDeleteModules?: (moduleIds: string[]) => void;
   srsStore?: SrsStoreState;
   onImportSrs?: (srs: SrsStoreState) => void;
   library?: LibrarySessionState;
@@ -39,6 +42,8 @@ export const ImportExportSheet: React.FC<ImportExportSheetProps> = ({
   onClose,
   modules,
   onImportModules,
+  onSyncLibrary,
+  onDeleteModules,
   srsStore,
   onImportSrs,
   library,
@@ -321,12 +326,14 @@ export const ImportExportSheet: React.FC<ImportExportSheetProps> = ({
           />
         </div>
 
-        {ioTab === 'library' && library ? (
+        {ioTab === 'library' && library && onSyncLibrary && onDeleteModules ? (
           <LibraryCatalogPanel
             isActive={isOpen && ioTab === 'library'}
             localModules={modules}
             library={library}
             onImportModules={onImportModules}
+            onSyncLibrary={onSyncLibrary}
+            onDeleteModules={onDeleteModules}
           />
         ) : ioTab === 'export' ? (
           <div className="flex-1 min-h-0 flex flex-col gap-3.5">

@@ -13,19 +13,118 @@ import {
   parseModulesImport,
   serializeModulesExport,
 } from './moduleIO';
-import { FormulaToken, PoolCard } from '../types/formula';
+import { FormulaModule, FormulaToken, PoolCard } from '../types/formula';
 
-test('DEFAULT_MODULES contains only 1 example module with example formulas', () => {
-  assert.equal(DEFAULT_MODULES.length, 1);
-  assert.equal(DEFAULT_MODULES[0].title, 'Кинематика (Пример)');
-  assert.ok(
-    DEFAULT_MODULES[0].formulas.length >= 4,
-    'Example module should have at least 4 formulas'
-  );
+const SAMPLE_KINEMATICS_MODULE: FormulaModule = {
+  id: 'mod-kinematics',
+  title: 'Кинематика',
+  category: 'Механика',
+  description: 'Базовые формулы кинематики.',
+  tags: ['Механика', 'Кинематика', '10 класс'],
+  formulas: [
+    {
+      id: 'kin-1',
+      name: 'Скорость при равноускоренном движении',
+      unit: 'м/с',
+      tokens: [
+        { id: 'kin1-1', type: 'variable', value: 'v' },
+        { id: 'kin1-2', type: 'operator', value: '=' },
+        { id: 'kin1-3', type: 'subscript', value: 'v', sub: '0' },
+        { id: 'kin1-4', type: 'operator', value: '+' },
+        { id: 'kin1-5', type: 'variable', value: 'a' },
+        { id: 'kin1-6', type: 'operator', value: '·' },
+        { id: 'kin1-7', type: 'variable', value: 't' },
+      ],
+    },
+    {
+      id: 'kin-2',
+      name: 'Перемещение со временем',
+      unit: 'м',
+      tokens: [
+        { id: 'kin2-1', type: 'variable', value: 'S' },
+        { id: 'kin2-2', type: 'operator', value: '=' },
+        { id: 'kin2-3', type: 'subscript', value: 'v', sub: '0' },
+        { id: 'kin2-4', type: 'operator', value: '·' },
+        { id: 'kin2-5', type: 'variable', value: 't' },
+        { id: 'kin2-6', type: 'operator', value: '+' },
+        {
+          id: 'kin2-7',
+          type: 'fraction',
+          numerator: [
+            { id: 'kin2-8', type: 'variable', value: 'a' },
+            { id: 'kin2-9', type: 'operator', value: '·' },
+            { id: 'kin2-10', type: 'power', value: 't', exp: '2' },
+          ],
+          denominator: [{ id: 'kin2-11', type: 'number', value: '2' }],
+        },
+      ],
+    },
+    {
+      id: 'kin-3',
+      name: 'Перемещение без времени',
+      unit: 'м',
+      tokens: [
+        { id: 'kin3-1', type: 'variable', value: 'S' },
+        { id: 'kin3-2', type: 'operator', value: '=' },
+        {
+          id: 'kin3-3',
+          type: 'fraction',
+          numerator: [
+            { id: 'kin3-4', type: 'power', value: 'v', exp: '2' },
+            { id: 'kin3-5', type: 'operator', value: '-' },
+            { id: 'kin3-6', type: 'power', value: 'v', exp: '2', sub: '0' },
+          ],
+          denominator: [
+            { id: 'kin3-7', type: 'number', value: '2' },
+            { id: 'kin3-8', type: 'operator', value: '·' },
+            { id: 'kin3-9', type: 'variable', value: 'a' },
+          ],
+        },
+      ],
+    },
+    {
+      id: 'kin-4',
+      name: 'Центростремительное ускорение',
+      unit: 'м/с²',
+      tokens: [
+        { id: 'kin4-1', type: 'variable', value: 'a' },
+        { id: 'kin4-2', type: 'operator', value: '=' },
+        {
+          id: 'kin4-3',
+          type: 'fraction',
+          numerator: [{ id: 'kin4-4', type: 'power', value: 'v', exp: '2' }],
+          denominator: [{ id: 'kin4-5', type: 'variable', value: 'R' }],
+        },
+      ],
+    },
+    {
+      id: 'kin-5',
+      name: 'Угловая скорость',
+      unit: 'рад/с',
+      tokens: [
+        { id: 'kin5-1', type: 'variable', value: 'ω' },
+        { id: 'kin5-2', type: 'operator', value: '=' },
+        {
+          id: 'kin5-3',
+          type: 'fraction',
+          numerator: [
+            { id: 'kin5-4', type: 'number', value: '2' },
+            { id: 'kin5-5', type: 'operator', value: '·' },
+            { id: 'kin5-6', type: 'variable', value: 'π' },
+          ],
+          denominator: [{ id: 'kin5-7', type: 'variable', value: 'T' }],
+        },
+      ],
+    },
+  ],
+};
+
+test('DEFAULT_MODULES is empty by default (no preloaded example module)', () => {
+  assert.deepEqual(DEFAULT_MODULES, []);
 });
 
 test('extractSlots in Basic vs Hard mode on v = v_0 + a · t', () => {
-  const formula = DEFAULT_MODULES[0].formulas[0]; // v = v_0 + a · t
+  const formula = SAMPLE_KINEMATICS_MODULE.formulas[0]; // v = v_0 + a · t
   const basicSlots = extractSlots(formula.tokens, 'basic');
   assert.equal(basicSlots.length, 4);
   assert.deepEqual(
@@ -73,7 +172,7 @@ test('extractSlots handles two-story fractions and square roots in Basic and Har
 });
 
 test('splitCardPool cleanly separates symbol cards and operator cards', () => {
-  const formula = DEFAULT_MODULES[0].formulas[0]; // v = v_0 + a · t
+  const formula = SAMPLE_KINEMATICS_MODULE.formulas[0]; // v = v_0 + a · t
   const poolHard = generateCardPool(formula.tokens, 'hard', 42);
   const { symbolCards, operatorCards } = splitCardPool(poolHard);
 
@@ -165,7 +264,7 @@ test('validatePlacement supports identical interchangeable tokens and detects wr
 });
 
 test('getFirstEmptySlotId supports category-specific slot targeting for symbol vs operator pools', () => {
-  const formula = DEFAULT_MODULES[0].formulas[0]; // v = v_0 + a · t
+  const formula = SAMPLE_KINEMATICS_MODULE.formulas[0]; // v = v_0 + a · t
   const slots = extractSlots(formula.tokens, 'hard');
   const placed: Record<string, PoolCard> = {};
 
@@ -177,12 +276,12 @@ test('getFirstEmptySlotId supports category-specific slot targeting for symbol v
 test('serializeModulesExport, parseModulesImport, and summary helpers work accurately', async () => {
   const { formatModuleCountRu, formatModulesSummaryRu } = await import('./moduleIO');
 
-  const exportedJson = serializeModulesExport([DEFAULT_MODULES[0]]);
+  const exportedJson = serializeModulesExport([SAMPLE_KINEMATICS_MODULE]);
   const parsed = parseModulesImport(exportedJson);
   assert.equal(parsed.ok, true);
   if (parsed.ok) {
     assert.equal(parsed.modules.length, 1);
-    assert.equal(parsed.modules[0].title, 'Кинематика (Пример)');
+    assert.equal(parsed.modules[0].title, 'Кинематика');
     assert.equal(parsed.modules[0].formulas.length, 5);
     assert.equal(formatModulesSummaryRu(parsed.modules), '1 модуль · 5 формул');
   }
@@ -219,7 +318,7 @@ test('areTokensEqual differentiates subscripts and exponents accurately', () => 
 
 test('validatePlacement accepts rearranged factors with explicit multiplication and inside fractions', () => {
   // S = v_0 · t + (a · t^2) / 2
-  const formula = DEFAULT_MODULES[0].formulas[1];
+  const formula = SAMPLE_KINEMATICS_MODULE.formulas[1];
   const slots = extractSlots(formula.tokens, 'basic');
   // Expected basic slot order: S (0), v_0 (1), t (2), a (3), t^2 (4), 2 (5)
   assert.equal(slots.length, 6);
@@ -307,7 +406,7 @@ test('validatePlacement accepts rearranged addends in Basic and Hard modes and r
   );
 
   // 2. v = v_0 + a · t -> v = t · a + v_0 in Hard mode
-  const kinFormula = DEFAULT_MODULES[0].formulas[0];
+  const kinFormula = SAMPLE_KINEMATICS_MODULE.formulas[0];
   const hardSlots = extractSlots(kinFormula.tokens, 'hard');
   // Slots: kin1-1..kin1-7
   const hardPlaced: Record<string, PoolCard> = {
@@ -324,7 +423,7 @@ test('validatePlacement accepts rearranged addends in Basic and Hard modes and r
   assert.equal(hardRes.wrongSlotIds.length, 0);
 
   // 3. Reversed subtraction: v^2 - v_0^2 != v_0^2 - v^2
-  const subFormula = DEFAULT_MODULES[0].formulas[2]; // S = (v^2 - v_0^2) / (2 · a)
+  const subFormula = SAMPLE_KINEMATICS_MODULE.formulas[2]; // S = (v^2 - v_0^2) / (2 · a)
   const subSlots = extractSlots(subFormula.tokens, 'basic');
   // Slots: S (0), v^2 (1), v_0^2 (2), 2 (3), a (4)
   const reversedSubPlaced: Record<string, PoolCard> = {
@@ -341,7 +440,7 @@ test('validatePlacement accepts rearranged addends in Basic and Hard modes and r
 });
 
 test('validatePlacement rejects placing a factor from a 2-factor addend into a 1-symbol addend slot (v = v_0 + a · t)', () => {
-  const kinFormula = DEFAULT_MODULES[0].formulas[0]; // v = v_0 + a · t
+  const kinFormula = SAMPLE_KINEMATICS_MODULE.formulas[0]; // v = v_0 + a · t
   const basicSlots = extractSlots(kinFormula.tokens, 'basic');
   // Slots: kin1-1 (v), kin1-3 (v_0), kin1-5 (a), kin1-7 (t)
 

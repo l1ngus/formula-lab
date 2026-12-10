@@ -7,7 +7,6 @@ import {
   groupFormulaForLayout,
   shouldCompactDifficultyToggle,
 } from './formulaLayout';
-import { DEFAULT_MODULES } from '../data/defaultModules';
 
 const v = (id: string, value: string): FormulaToken => ({
   id,
@@ -112,21 +111,53 @@ test('parenthesized expressions like sin(α + β) = sin α cos β + cos α sin �
   ]);
 });
 
-test('default kinematics formulas preserve clean wrapping behavior', () => {
+test('kinematics formulas preserve clean wrapping behavior', () => {
   // v = v_0 + a · t -> single side with 2 additive segments
-  const kin1 = DEFAULT_MODULES[0].formulas[0].tokens;
+  const kin1: FormulaToken[] = [
+    v('kin1-1', 'v'),
+    op('kin1-2', '='),
+    { id: 'kin1-3', type: 'subscript', value: 'v', sub: '0' },
+    op('kin1-4', '+'),
+    v('kin1-5', 'a'),
+    op('kin1-6', '·'),
+    v('kin1-7', 't'),
+  ];
   assert.deepEqual(summarizeLayout(groupFormulaForLayout(kin1)), [
     ['v = v', '+ a · t'],
   ]);
 
   // S = v_0 · t + (a · t^2) / 2 -> single side keeping S = v_0 · t together
-  const kin2 = DEFAULT_MODULES[0].formulas[1].tokens;
+  const kin2: FormulaToken[] = [
+    v('kin2-1', 'S'),
+    op('kin2-2', '='),
+    { id: 'kin2-3', type: 'subscript', value: 'v', sub: '0' },
+    op('kin2-4', '·'),
+    v('kin2-5', 't'),
+    op('kin2-6', '+'),
+    frac(
+      'kin2-7',
+      [v('kin2-8', 'a'), op('kin2-9', '·'), { id: 'kin2-10', type: 'power', value: 't', exp: '2' }],
+      [num('kin2-11', '2')]
+    ),
+  ];
   assert.deepEqual(summarizeLayout(groupFormulaForLayout(kin2)), [
     ['S = v · t', '+ [frac]'],
   ]);
 
   // S = (v^2 - v_0^2) / (2 · a) -> stays on one unbreakable line
-  const kin3 = DEFAULT_MODULES[0].formulas[2].tokens;
+  const kin3: FormulaToken[] = [
+    v('kin3-1', 'S'),
+    op('kin3-2', '='),
+    frac(
+      'kin3-3',
+      [
+        { id: 'kin3-4', type: 'power', value: 'v', exp: '2' },
+        op('kin3-5', '-'),
+        { id: 'kin3-6', type: 'power', value: 'v', exp: '2', sub: '0' },
+      ],
+      [num('kin3-7', '2'), op('kin3-8', '·'), v('kin3-9', 'a')]
+    ),
+  ];
   assert.equal(countHorizontalComplexity(kin3), 5);
   assert.deepEqual(summarizeLayout(groupFormulaForLayout(kin3)), [
     ['S = [frac]'],

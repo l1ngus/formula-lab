@@ -40,6 +40,7 @@ export interface FormulaModule {
   tags?: string[];
   formulas: FormulaItem[];
   isCustom?: boolean;
+  source?: 'library' | 'local';
 }
 
 export type DifficultyMode = 'basic' | 'hard';

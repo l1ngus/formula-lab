@@ -22,7 +22,10 @@ import { ModuleDashboardView } from './components/ModuleDashboardView';
 import { TrainerView } from './components/TrainerView';
 import { FormulaConstructorView } from './components/FormulaConstructorView';
 import { LibraryModal } from './components/LibraryModal';
-import { LibrarySessionState } from './components/LibraryCatalogPanel';
+import {
+  LibrarySessionState,
+  LibrarySyncSummary,
+} from './components/LibraryCatalogPanel';
 import { SrsOverviewView } from './components/SrsOverviewView';
 import { SrsSessionView, SrsUndoRecord } from './components/SrsSessionView';
 import {
@@ -39,7 +42,11 @@ import {
   syncThemeColorMeta,
   useMobileKeyboardOpen,
 } from './utils/mobileViewport';
-import { mergeImportedModules } from './utils/moduleIO';
+import {
+  mergeImportedModules,
+  syncLibraryModules,
+  tagMatchingLibraryModules,
+} from './utils/moduleIO';
 import { normalizeTags } from './utils/moduleTags';
 
 const STORAGE_KEYS = {
@@ -85,7 +92,7 @@ export default function App() {
     }
   }, [theme]);
 
-  // 2. Modules state (preloaded with 1 example module, persisted in localStorage)
+  // 2. Modules state (starts empty by default, persisted in localStorage)
   const [modules, setModules] = useState<FormulaModule[]>(() => {
     try {
       localStorage.removeItem('formulalab_modules_v1');
@@ -95,16 +102,10 @@ export default function App() {
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) {
-          return parsed.map((mod: FormulaModule) => {
-            if (mod.tags === undefined) {
-              const defaultMatch = DEFAULT_MODULES.find((d) => d.id === mod.id);
-              return {
-                ...mod,
-                tags: defaultMatch?.tags ? [...defaultMatch.tags] : [],
-              };
-            }
-            return { ...mod, tags: normalizeTags(mod.tags) };
-          });
+          return parsed.map((mod: FormulaModule) => ({
+            ...mod,
+            tags: normalizeTags(mod.tags),
+          }));
         }
       }
     } catch {
@@ -227,7 +228,7 @@ export default function App() {
   // 5. Navigation state
   const [activeScreen, setActiveScreen] = useState<ActiveScreen>('dashboard');
   const [selectedModuleId, setSelectedModuleId] = useState<string>(
-    () => modules[0]?.id || DEFAULT_MODULES[0].id
+    () => modules[0]?.id || ''
   );
   const [srsScopeModuleId, setSrsScopeModuleId] = useState<string | undefined>(
     undefined
@@ -248,52 +249,62 @@ export default function App() {
   const [libraryError, setLibraryError] = useState<string | null>(null);
   const [isLibraryRefreshing, setIsLibraryRefreshing] =
     useState<boolean>(false);
+  const modulesRef = useRef(modules);
+  modulesRef.current = modules;
+  const libraryModulesRef = useRef(libraryModules);
+  libraryModulesRef.current = libraryModules;
   const libraryAbortRef = useRef<AbortController | null>(null);
   const libraryStatusRef = useRef(libraryStatus);
   libraryStatusRef.current = libraryStatus;
 
-  const loadLibrary = useCallback(async (force = false) => {
-    if (!force && libraryStatusRef.current === 'loaded') {
-      return;
-    }
+  const loadLibrary = useCallback(
+    async (force = false): Promise<FormulaModule[] | null> => {
+      if (!force && libraryStatusRef.current === 'loaded') {
+        return libraryModulesRef.current;
+      }
 
-    libraryAbortRef.current?.abort();
-    const controller = new AbortController();
-    libraryAbortRef.current = controller;
+      libraryAbortRef.current?.abort();
+      const controller = new AbortController();
+      libraryAbortRef.current = controller;
 
-    if (force && libraryStatusRef.current === 'loaded') {
-      setIsLibraryRefreshing(true);
-    } else {
-      setLibraryStatus('loading');
-    }
-    setLibraryError(null);
-
-    try {
-      const fetched = await fetchModulesFromGist(
-        LIBRARY_GIST_URL,
-        controller.signal
-      );
-      if (controller.signal.aborted) return;
-      setLibraryModules(fetched);
-      setLibraryStatus('loaded');
+      if (force && libraryStatusRef.current === 'loaded') {
+        setIsLibraryRefreshing(true);
+      } else {
+        setLibraryStatus('loading');
+      }
       setLibraryError(null);
-    } catch (err) {
-      if (controller.signal.aborted) return;
-      const message =
-        err instanceof Error
-          ? err.message
-          : 'Не удалось загрузить библиотеку. Проверьте подключение к интернету.';
-      setLibraryError(message);
-      if (libraryStatusRef.current !== 'loaded') {
-        setLibraryStatus('error');
+
+      try {
+        const fetched = await fetchModulesFromGist(
+          LIBRARY_GIST_URL,
+          controller.signal
+        );
+        if (controller.signal.aborted) return null;
+        setLibraryModules(fetched);
+        setLibraryStatus('loaded');
+        setLibraryError(null);
+        setModules((prev) => tagMatchingLibraryModules(prev, fetched));
+        return fetched;
+      } catch (err) {
+        if (controller.signal.aborted) return null;
+        const message =
+          err instanceof Error
+            ? err.message
+            : 'Не удалось загрузить библиотеку. Проверьте подключение к интернету.';
+        setLibraryError(message);
+        if (libraryStatusRef.current !== 'loaded') {
+          setLibraryStatus('error');
+        }
+        return null;
+      } finally {
+        if (libraryAbortRef.current === controller) {
+          libraryAbortRef.current = null;
+          setIsLibraryRefreshing(false);
+        }
       }
-    } finally {
-      if (libraryAbortRef.current === controller) {
-        libraryAbortRef.current = null;
-        setIsLibraryRefreshing(false);
-      }
-    }
-  }, []);
+    },
+    []
+  );
 
   useEffect(() => {
     return () => {
@@ -415,27 +426,79 @@ export default function App() {
     );
   };
 
-  const handleDeleteModule = (moduleId: string) => {
+  const handleDeleteModules = useCallback((moduleIds: string[]) => {
+    if (moduleIds.length === 0) return;
+    const removeSet = new Set(moduleIds);
     setModules((prev) => {
-      const remaining = prev.filter((m) => m.id !== moduleId);
-      if (selectedModuleId === moduleId && remaining[0]) {
-        setSelectedModuleId(remaining[0].id);
-      }
+      const remaining = prev.filter((m) => !removeSet.has(m.id));
+      setSelectedModuleId((currSelected) =>
+        removeSet.has(currSelected)
+          ? remaining[0]?.id || ''
+          : currSelected
+      );
       return remaining;
     });
     setSrsStore((prev) => {
-      const hasModuleCards = Object.values(prev.cards).some(
-        (c) => c.moduleId === moduleId
+      const hasModuleCards = Object.values(prev.cards).some((c) =>
+        removeSet.has(c.moduleId)
       );
       if (!hasModuleCards) return prev;
       return {
         ...prev,
         cards: Object.fromEntries(
-          Object.entries(prev.cards).filter(([, c]) => c.moduleId !== moduleId)
+          Object.entries(prev.cards).filter(([, c]) => !removeSet.has(c.moduleId))
         ),
       };
     });
-  };
+  }, []);
+
+  const handleDeleteModule = useCallback(
+    (moduleId: string) => {
+      handleDeleteModules([moduleId]);
+    },
+    [handleDeleteModules]
+  );
+
+  const handleSyncLibraryModules = useCallback(
+    (remoteModules: FormulaModule[]): LibrarySyncSummary => {
+      if (remoteModules.length === 0) {
+        return { addedCount: 0, updatedCount: 0, removedCount: 0 };
+      }
+      const result = syncLibraryModules(modulesRef.current, remoteModules);
+      modulesRef.current = result.modules;
+      setModules(result.modules);
+
+      setSelectedModuleId((curr) => {
+        if (result.modules.some((m) => m.id === curr)) return curr;
+        return result.modules[0]?.id || '';
+      });
+
+      if (result.removedModuleIds.length > 0) {
+        const removeSet = new Set(result.removedModuleIds);
+        setSrsStore((prev) => {
+          const hasModuleCards = Object.values(prev.cards).some((c) =>
+            removeSet.has(c.moduleId)
+          );
+          if (!hasModuleCards) return prev;
+          return {
+            ...prev,
+            cards: Object.fromEntries(
+              Object.entries(prev.cards).filter(
+                ([, c]) => !removeSet.has(c.moduleId)
+              )
+            ),
+          };
+        });
+      }
+
+      return {
+        addedCount: result.addedCount,
+        updatedCount: result.updatedCount,
+        removedCount: result.removedCount,
+      };
+    },
+    []
+  );
 
   const handleSaveFormulaToModule = (
     moduleId: string,
@@ -474,21 +537,6 @@ export default function App() {
         cards: nextCards,
       };
     });
-  };
-
-  const handleResetAllData = () => {
-    setModules(DEFAULT_MODULES);
-    setSelectedModuleId(DEFAULT_MODULES[0].id);
-    setSrsStore(createDefaultSrsStoreState());
-    setSelectedSrsModuleIds(DEFAULT_MODULES.map((m) => m.id));
-    try {
-      localStorage.removeItem(STORAGE_KEYS.MODULES);
-      localStorage.removeItem('formulalab_progress_v2');
-      localStorage.removeItem(STORAGE_KEYS.SRS_STORE);
-      localStorage.removeItem(STORAGE_KEYS.SRS_SELECTED);
-    } catch {
-      // ignore
-    }
   };
 
   // SRS Actions
@@ -820,11 +868,12 @@ export default function App() {
               onStartModule={handleStartModule}
               onOpenConstructor={handleOpenConstructor}
               onImportModules={handleImportModules}
+              onSyncLibrary={handleSyncLibraryModules}
+              onDeleteModules={handleDeleteModules}
               onOpenLibrary={() => setIsLibraryModalOpen(true)}
               library={librarySession}
               onUpdateModuleMeta={handleUpdateModuleMeta}
               onDeleteModule={handleDeleteModule}
-              onResetAllData={handleResetAllData}
               srsStore={srsStore}
               onStartSrs={handleStartSrs}
               onImportSrs={handleImportSrs}
@@ -1007,6 +1056,8 @@ export default function App() {
         localModules={modules}
         library={librarySession}
         onImportModules={handleImportModules}
+        onSyncLibrary={handleSyncLibraryModules}
+        onDeleteModules={handleDeleteModules}
       />
     </>
   );
