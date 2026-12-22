@@ -34,11 +34,18 @@ export interface SrsSettings {
   maximumIntervalDays: number;
 }
 
+export interface SrsDailyModuleActivity {
+  newCount: number;
+  reviewCount: number;
+}
+
 export interface SrsDailyActivity {
   /** Local date string YYYY-MM-DD */
   date: string;
   newCount: number;
   reviewCount: number;
+  /** Per-module breakdown so scoped resets/merges don't corrupt shared daily quotas */
+  modules?: Record<string, SrsDailyModuleActivity>;
 }
 
 export interface SrsStoreState {
@@ -58,6 +65,8 @@ export interface SrsQueueSummary {
   dueLearningCount: number;
   waitingLearningCount: number;
   dueReviewCount: number;
+  /** Due reviews that did not fit into today's review quota */
+  deferredReviewCount: number;
   availableNewCount: number;
   totalDueToday: number;
   totalCards: number;

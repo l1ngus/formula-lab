@@ -3,6 +3,7 @@ import {
   Check,
   CheckCircle2,
   CheckSquare,
+  Clock,
   Play,
   SlidersHorizontal,
   X,
@@ -25,7 +26,11 @@ interface SrsOverviewViewProps {
   srsStore: SrsStoreState;
   selectedModuleIds: string[];
   onChangeSelectedModuleIds: (nextIds: string[]) => void;
-  onStartSrsSession: (moduleId?: string, moduleIds?: string[]) => void;
+  onStartSrsSession: (
+    moduleId?: string,
+    moduleIds?: string[],
+    initialExtraReviewQuota?: number
+  ) => void;
   onUpdateSettings: (next: SrsSettings) => void;
   onResetProgress: (moduleIds?: string | string[]) => void;
 }
@@ -74,6 +79,14 @@ export const SrsOverviewView: React.FC<SrsOverviewViewProps> = ({
     () => visibleModules.map((m) => m.id),
     [visibleModules]
   );
+  const visibleModuleIdSet = useMemo(
+    () => new Set(visibleModuleIds),
+    [visibleModuleIds]
+  );
+  const visibleSelectedModuleIds = useMemo(
+    () => selectedModuleIds.filter((id) => visibleModuleIdSet.has(id)),
+    [selectedModuleIds, visibleModuleIdSet]
+  );
   const allVisibleSelected = useMemo(
     () => areAllVisibleModulesSelected(visibleModuleIds, selectedModuleIds),
     [visibleModuleIds, selectedModuleIds]
@@ -82,10 +95,10 @@ export const SrsOverviewView: React.FC<SrsOverviewViewProps> = ({
   const selectedQueue = useMemo(
     () =>
       buildSrsQueue(modules, srsStore, {
-        moduleIds: selectedModuleIds,
+        moduleIds: visibleSelectedModuleIds,
         nowMs,
       }),
-    [modules, srsStore, selectedModuleIds, nowMs]
+    [modules, srsStore, visibleSelectedModuleIds, nowMs]
   );
 
   const moduleRows = useMemo(
@@ -94,6 +107,7 @@ export const SrsOverviewView: React.FC<SrsOverviewViewProps> = ({
         const q = buildSrsQueue(modules, srsStore, {
           moduleId: mod.id,
           nowMs,
+          ignoreDailyLimits: true,
         });
         return {
           module: mod,
@@ -128,6 +142,20 @@ export const SrsOverviewView: React.FC<SrsOverviewViewProps> = ({
     );
   };
 
+  const handleToggleSelectAllVisible = () => {
+    if (allVisibleSelected) {
+      onChangeSelectedModuleIds(
+        selectedModuleIds.filter((id) => !visibleModuleIdSet.has(id))
+      );
+    } else {
+      const nextSet = new Set(selectedModuleIds);
+      for (const id of visibleModuleIds) {
+        nextSet.add(id);
+      }
+      onChangeSelectedModuleIds(Array.from(nextSet));
+    }
+  };
+
   const handleToggleModuleSelection = (moduleId: string) => {
     if (selectedSet.has(moduleId)) {
       onChangeSelectedModuleIds(selectedModuleIds.filter((id) => id !== moduleId));
@@ -136,26 +164,32 @@ export const SrsOverviewView: React.FC<SrsOverviewViewProps> = ({
     }
   };
 
-  const handleSelectAllVisible = () => {
-    const nextSet = new Set(selectedModuleIds);
-    for (const id of visibleModuleIds) {
-      nextSet.add(id);
-    }
-    onChangeSelectedModuleIds(Array.from(nextSet));
-  };
-
   const handleClearSelection = () => {
-    onChangeSelectedModuleIds([]);
+    if (!effectiveSelectedTag) {
+      onChangeSelectedModuleIds([]);
+      return;
+    }
+    onChangeSelectedModuleIds(
+      selectedModuleIds.filter((id) => !visibleModuleIdSet.has(id))
+    );
   };
 
-  const handleStartSelected = () => {
-    if (selectedModuleIds.length === 0) return;
-    if (selectedModuleIds.length === 1) {
-      onStartSrsSession(selectedModuleIds[0], undefined);
-    } else if (selectedModuleIds.length === modules.length) {
-      onStartSrsSession(undefined, undefined);
+  const handleStartSelected = (initialExtraReviewQuota?: number) => {
+    if (visibleSelectedModuleIds.length === 0) return;
+    if (visibleSelectedModuleIds.length === 1) {
+      onStartSrsSession(
+        visibleSelectedModuleIds[0],
+        undefined,
+        initialExtraReviewQuota
+      );
+    } else if (visibleSelectedModuleIds.length === modules.length) {
+      onStartSrsSession(undefined, undefined, initialExtraReviewQuota);
     } else {
-      onStartSrsSession(undefined, selectedModuleIds);
+      onStartSrsSession(
+        undefined,
+        visibleSelectedModuleIds,
+        initialExtraReviewQuota
+      );
     }
   };
 
@@ -164,7 +198,8 @@ export const SrsOverviewView: React.FC<SrsOverviewViewProps> = ({
     selectedQueue.summary.dueLearningCount +
     selectedQueue.summary.waitingLearningCount;
 
-  const activeSelectedCount = modules.filter((m) => selectedSet.has(m.id)).length;
+  const visibleSelectedCount = visibleSelectedModuleIds.length;
+  const deferredReviewCount = selectedQueue.summary.deferredReviewCount;
 
   return (
     <div
@@ -193,46 +228,57 @@ export const SrsOverviewView: React.FC<SrsOverviewViewProps> = ({
       {/* Compact Summary Card (reflects selected modules) */}
       <section className="rounded-[12px] md:rounded-[14px] studio-surface p-3.5 sm:p-5">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3.5 sm:gap-5">
-          <div className="grid grid-cols-3 gap-3 sm:gap-8 min-w-0">
-            <div>
-              <div className="text-[11px] text-[#63625E] dark:text-[#9E9C94]">
-                На повтор
+          <div className="min-w-0">
+            <div className="grid grid-cols-3 gap-3 sm:gap-8 min-w-0">
+              <div>
+                <div className="text-[11px] text-[#63625E] dark:text-[#9E9C94]">
+                  На повтор
+                </div>
+                <div
+                  data-testid="srs-overview-due-count"
+                  className="text-lg sm:text-2xl font-bold font-mono-tabular text-[#059669] dark:text-[#10B981]"
+                >
+                  {dueReviewsAndLearning}
+                </div>
               </div>
-              <div
-                data-testid="srs-overview-due-count"
-                className="text-lg sm:text-2xl font-bold font-mono-tabular text-[#059669] dark:text-[#10B981]"
-              >
-                {dueReviewsAndLearning}
+
+              <div>
+                <div className="text-[11px] text-[#63625E] dark:text-[#9E9C94]">
+                  Новых
+                </div>
+                <div
+                  data-testid="srs-overview-new-count"
+                  className="text-lg sm:text-2xl font-bold font-mono-tabular text-[#2563EB] dark:text-[#3B82F6]"
+                >
+                  {selectedQueue.summary.availableNewCount}
+                </div>
+              </div>
+
+              <div>
+                <div className="text-[11px] text-[#63625E] dark:text-[#9E9C94]">
+                  В памяти
+                </div>
+                <div className="text-lg sm:text-2xl font-bold font-mono-tabular text-[#141413] dark:text-[#F2F0E8]">
+                  {selectedQueue.summary.learnedCount}
+                  <span className="text-xs font-normal text-[#9C9A92] dark:text-[#5E5D58]">
+                    /{selectedQueue.summary.totalCards}
+                  </span>
+                </div>
               </div>
             </div>
 
-            <div>
-              <div className="text-[11px] text-[#63625E] dark:text-[#9E9C94]">
-                Новых
-              </div>
-              <div
-                data-testid="srs-overview-new-count"
-                className="text-lg sm:text-2xl font-bold font-mono-tabular text-[#2563EB] dark:text-[#3B82F6]"
+            {deferredReviewCount > 0 && (
+              <p
+                data-testid="srs-overview-deferred-note"
+                className="mt-2 text-[11px] text-[#D97706] dark:text-[#F59E0B]"
               >
-                {selectedQueue.summary.availableNewCount}
-              </div>
-            </div>
-
-            <div>
-              <div className="text-[11px] text-[#63625E] dark:text-[#9E9C94]">
-                В памяти
-              </div>
-              <div className="text-lg sm:text-2xl font-bold font-mono-tabular text-[#141413] dark:text-[#F2F0E8]">
-                {selectedQueue.summary.learnedCount}
-                <span className="text-xs font-normal text-[#9C9A92] dark:text-[#5E5D58]">
-                  /{selectedQueue.summary.totalCards}
-                </span>
-              </div>
-            </div>
+                Просрочено ещё {deferredReviewCount} — сверх дневного лимита повторений
+              </p>
+            )}
           </div>
 
           <div className="shrink-0 flex flex-col items-stretch sm:items-end">
-            {activeSelectedCount === 0 ? (
+            {visibleSelectedCount === 0 ? (
               <button
                 type="button"
                 data-testid="srs-overview-start-all"
@@ -245,18 +291,28 @@ export const SrsOverviewView: React.FC<SrsOverviewViewProps> = ({
               <button
                 type="button"
                 data-testid="srs-overview-start-all"
-                onClick={handleStartSelected}
+                onClick={() => handleStartSelected()}
                 className="btn-ink min-h-[42px] sm:min-h-[44px] px-5 py-2 rounded-[10px] text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
               >
                 <Play className="w-3.5 h-3.5 shrink-0 fill-current" />
-                <span>Повторить ({selectedQueue.summary.totalDueToday})</span>
+                <span>Начать ({selectedQueue.summary.totalDueToday})</span>
+              </button>
+            ) : deferredReviewCount > 0 ? (
+              <button
+                type="button"
+                data-testid="srs-overview-start-all"
+                onClick={() => handleStartSelected(deferredReviewCount)}
+                className="btn-ink min-h-[42px] sm:min-h-[44px] px-5 py-2 rounded-[10px] text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
+              >
+                <Clock className="w-3.5 h-3.5 shrink-0" />
+                <span>Сверх лимита ({deferredReviewCount})</span>
               </button>
             ) : (
               <button
                 type="button"
                 data-testid="srs-overview-start-all"
                 disabled={selectedQueue.summary.totalCards === 0}
-                onClick={handleStartSelected}
+                onClick={() => handleStartSelected()}
                 className="tactile-key min-h-[40px] sm:min-h-[42px] px-4 py-2 rounded-[10px] text-xs font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer disabled:opacity-40 disabled:pointer-events-none"
               >
                 <CheckCircle2 className="w-4 h-4 text-[#059669] dark:text-[#10B981] shrink-0" />
@@ -278,7 +334,7 @@ export const SrsOverviewView: React.FC<SrsOverviewViewProps> = ({
             <span>Модули</span>
             {modules.length > 0 && (
               <span className="font-mono-tabular text-[11px] text-[#9C9A92] dark:text-[#5E5D58]">
-                {activeSelectedCount}/{modules.length}
+                {visibleSelectedCount}/{visibleModules.length}
               </span>
             )}
           </div>
@@ -289,19 +345,18 @@ export const SrsOverviewView: React.FC<SrsOverviewViewProps> = ({
                 <button
                   type="button"
                   data-testid="srs-select-all-btn"
-                  disabled={allVisibleSelected}
-                  onClick={handleSelectAllVisible}
-                  className="tactile-key h-[30px] px-2.5 rounded-[7px] text-[11px] font-medium inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-40 disabled:pointer-events-none"
+                  onClick={handleToggleSelectAllVisible}
+                  className="tactile-key h-[30px] px-2.5 rounded-[7px] text-[11px] font-medium inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <CheckSquare className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#3B82F6] shrink-0" />
-                  <span>Выбрать все</span>
+                  <span>{allVisibleSelected ? 'Снять выбор' : 'Выбрать все'}</span>
                 </button>
               )}
 
               <button
                 type="button"
                 data-testid="srs-clear-selection-btn"
-                disabled={activeSelectedCount === 0}
+                disabled={visibleSelectedCount === 0}
                 onClick={handleClearSelection}
                 className="tactile-key h-[30px] px-2.5 rounded-[7px] text-[11px] font-medium inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-40 disabled:pointer-events-none"
               >
@@ -447,7 +502,10 @@ export const SrsOverviewView: React.FC<SrsOverviewViewProps> = ({
                       >
                         {module.title}
                       </div>
-                      <div className="flex items-center gap-1.5 text-[11px] font-mono-tabular text-[#63625E] dark:text-[#9E9C94] mt-0.5">
+                      <div
+                        className="flex items-center gap-1.5 text-[11px] font-mono-tabular text-[#63625E] dark:text-[#9E9C94] mt-0.5"
+                        title="Всего в модуле; дневные лимиты применяются к общей очереди"
+                      >
                         <span className="text-[#2563EB] dark:text-[#3B82F6]">
                           Новых: {summary.availableNewCount}
                         </span>
@@ -466,12 +524,12 @@ export const SrsOverviewView: React.FC<SrsOverviewViewProps> = ({
                     onClick={() => onStartSrsSession(module.id)}
                     aria-label={
                       summary.totalDueToday > 0
-                        ? `Повторить модуль ${module.title} (${summary.totalDueToday})`
+                        ? `Начать сессию модуля ${module.title} (${summary.totalDueToday})`
                         : `Открыть повторение модуля ${module.title}`
                     }
                     title={
                       summary.totalDueToday > 0
-                        ? `Повторить (${summary.totalDueToday})`
+                        ? `Начать (${summary.totalDueToday})`
                         : 'Открыть'
                     }
                     className={`w-[36px] h-[36px] rounded-[8px] inline-flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-40 disabled:pointer-events-none ${

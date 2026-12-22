@@ -3,6 +3,7 @@ import {
   SrsCardPhase,
   SrsCardState,
   SrsDailyActivity,
+  SrsDailyModuleActivity,
   SrsQueueCardRef,
   SrsQueueSummary,
   SrsRating,
@@ -63,6 +64,15 @@ export function createDefaultSrsStoreState(): SrsStoreState {
 
 export function makeSrsCardKey(moduleId: string, formulaId: string): string {
   return `${moduleId}::${formulaId}`;
+}
+
+function deriveModuleIdFromCardKey(
+  key: string,
+  previousCard?: SrsCardState
+): string {
+  if (previousCard?.moduleId) return previousCard.moduleId;
+  const separatorIdx = key.indexOf('::');
+  return separatorIdx >= 0 ? key.slice(0, separatorIdx) : key;
 }
 
 export function getLocalDateKey(nowMs: number = Date.now()): string {
@@ -623,10 +633,25 @@ export function applySrsRating(
   const wasNewCard = currentCard.phase === 'new';
   const wasReviewCard = currentCard.phase === 'review';
 
+  const nextModuleActivity = { ...(prevDaily.modules || {}) };
+  if (wasNewCard || wasReviewCard) {
+    const prevModule = nextModuleActivity[moduleId] || {
+      newCount: 0,
+      reviewCount: 0,
+    };
+    nextModuleActivity[moduleId] = {
+      newCount: prevModule.newCount + (wasNewCard ? 1 : 0),
+      reviewCount: prevModule.reviewCount + (wasReviewCard ? 1 : 0),
+    };
+  }
+
   const nextDaily: SrsDailyActivity = {
     date: dateKey,
     newCount: prevDaily.newCount + (wasNewCard ? 1 : 0),
     reviewCount: prevDaily.reviewCount + (wasReviewCard ? 1 : 0),
+    ...(Object.keys(nextModuleActivity).length > 0
+      ? { modules: nextModuleActivity }
+      : {}),
   };
 
   return {
@@ -670,10 +695,35 @@ export function revertSrsRating(
   const prevDaily = store.daily[dateKey];
   const nextDaily = { ...store.daily };
   if (prevDaily) {
+    const moduleId = deriveModuleIdFromCardKey(key, previousCard);
+
+    const nextModuleActivity = { ...(prevDaily.modules || {}) };
+    const prevModule = moduleId ? nextModuleActivity[moduleId] : undefined;
+    if (moduleId && prevModule) {
+      const nextModule = {
+        newCount: Math.max(0, prevModule.newCount - (wasNewCard ? 1 : 0)),
+        reviewCount: Math.max(
+          0,
+          prevModule.reviewCount - (wasReviewCard ? 1 : 0)
+        ),
+      };
+      if (nextModule.newCount === 0 && nextModule.reviewCount === 0) {
+        delete nextModuleActivity[moduleId];
+      } else {
+        nextModuleActivity[moduleId] = nextModule;
+      }
+    }
+
     nextDaily[dateKey] = {
       date: dateKey,
       newCount: Math.max(0, prevDaily.newCount - (wasNewCard ? 1 : 0)),
-      reviewCount: Math.max(0, prevDaily.reviewCount - (wasReviewCard ? 1 : 0)),
+      reviewCount: Math.max(
+        0,
+        prevDaily.reviewCount - (wasReviewCard ? 1 : 0)
+      ),
+      ...(Object.keys(nextModuleActivity).length > 0
+        ? { modules: nextModuleActivity }
+        : {}),
     };
   }
 
@@ -729,7 +779,11 @@ export interface BuildSrsQueueOptions {
   nowMs?: number;
   /** Extra new cards unlocked beyond daily newCardsPerDay */
   extraNewQuota?: number;
-  /** Learn-ahead window in ms (default 20 min, just like Anki) */
+  /** Extra review cards unlocked beyond daily maxReviewsPerDay */
+  extraReviewQuota?: number;
+  /** Ignore daily limits (used for per-module backlog counters) */
+  ignoreDailyLimits?: boolean;
+  /** @deprecated Learn-ahead is no longer applied; cards are shown only when due */
   learnAheadMs?: number;
 }
 
@@ -739,7 +793,7 @@ export function buildSrsQueue(
   options: BuildSrsQueueOptions = {}
 ): BuiltSrsQueue {
   const nowMs = options.nowMs ?? Date.now();
-  const learnAheadMs = options.learnAheadMs ?? 20 * MS_PER_MINUTE;
+  const ignoreDailyLimits = options.ignoreDailyLimits === true;
   const dateKey = getLocalDateKey(nowMs);
   const todayStats = store.daily[dateKey] || {
     date: dateKey,
@@ -753,7 +807,7 @@ export function buildSrsQueue(
   );
   const remainingReviewQuota = Math.max(
     0,
-    store.settings.maxReviewsPerDay - todayStats.reviewCount
+    store.settings.maxReviewsPerDay - todayStats.reviewCount + (options.extraReviewQuota ?? 0)
   );
 
   const selectedSet =
@@ -796,16 +850,15 @@ export function buildSrsQueue(
       }
 
       if (card.phase === 'learning' || card.phase === 'relearning') {
-        if (card.due <= nowMs + learnAheadMs) {
-          if (card.due <= nowMs) {
-            dueLearning.push({ ref, due: card.due });
-          } else {
-            waitingLearning.push({ ref, due: card.due });
-            if (nextLearningDueAt === null || card.due < nextLearningDueAt) {
-              nextLearningDueAt = card.due;
-            }
-          }
+        if (card.phase === 'relearning') {
+          // A lapsed card stays part of long-term memory progress; don't make
+          // the "В памяти" counter drop while it is being relearned.
+          learnedCount += 1;
+        }
+        if (card.due <= nowMs) {
+          dueLearning.push({ ref, due: card.due });
         } else {
+          waitingLearning.push({ ref, due: card.due });
           if (nextLearningDueAt === null || card.due < nextLearningDueAt) {
             nextLearningDueAt = card.due;
           }
@@ -834,8 +887,12 @@ export function buildSrsQueue(
   // Show lowest retrievability (highest risk of forgetting) first
   dueReviews.sort((a, b) => a.retrievability - b.retrievability || a.due - b.due);
 
-  const cappedReviews = dueReviews.slice(0, remainingReviewQuota);
-  const cappedNew = allNew.slice(0, remainingNewQuota);
+  const cappedReviews = ignoreDailyLimits
+    ? dueReviews
+    : dueReviews.slice(0, remainingReviewQuota);
+  const cappedNew = ignoreDailyLimits
+    ? allNew
+    : allNew.slice(0, remainingNewQuota);
 
   const dueNow: SrsQueueCardRef[] = [
     ...dueLearning.map((x) => x.ref),
@@ -852,6 +909,9 @@ export function buildSrsQueue(
       dueLearningCount: dueLearning.length,
       waitingLearningCount: waitingRefs.length,
       dueReviewCount: cappedReviews.length,
+      deferredReviewCount: ignoreDailyLimits
+        ? 0
+        : Math.max(0, dueReviews.length - cappedReviews.length),
       availableNewCount: cappedNew.length,
       totalDueToday: dueNow.length + waitingRefs.length,
       totalCards,
@@ -886,6 +946,198 @@ export function resolveSrsCardItem(
 }
 
 /**
+ * Sorts, deduplicates, and clamps learning/relearning step minutes.
+ */
+export function normalizeSrsStepsMinutes(values: number[]): number[] {
+  const unique = new Set<number>();
+  for (const raw of values) {
+    if (typeof raw !== 'number' || !Number.isFinite(raw) || raw <= 0) continue;
+    const normalized = Math.round(raw * 10) / 10;
+    if (normalized > 0) unique.add(normalized);
+  }
+  return Array.from(unique).sort((a, b) => a - b).slice(0, 5);
+}
+
+/**
+ * Removes per-module contributions from daily activity counters. Legacy daily
+ * entries without a module breakdown are preserved as-is.
+ */
+export function removeModulesFromSrsDaily(
+  daily: Record<string, SrsDailyActivity>,
+  moduleIds: string | string[]
+): Record<string, SrsDailyActivity> {
+  const targetSet = new Set(
+    Array.isArray(moduleIds) ? moduleIds : [moduleIds]
+  );
+  if (targetSet.size === 0) return daily;
+
+  let changed = false;
+  const next: Record<string, SrsDailyActivity> = {};
+
+  for (const [dateKey, day] of Object.entries(daily)) {
+    if (!day.modules) {
+      next[dateKey] = day;
+      continue;
+    }
+
+    let newCount = day.newCount;
+    let reviewCount = day.reviewCount;
+    let dayChanged = false;
+    const nextModules: Record<string, SrsDailyModuleActivity> = {};
+
+    for (const [moduleId, activity] of Object.entries(day.modules)) {
+      if (targetSet.has(moduleId)) {
+        newCount = Math.max(0, newCount - activity.newCount);
+        reviewCount = Math.max(0, reviewCount - activity.reviewCount);
+        dayChanged = true;
+      } else {
+        nextModules[moduleId] = activity;
+      }
+    }
+
+    if (dayChanged) {
+      changed = true;
+      next[dateKey] = {
+        date: day.date || dateKey,
+        newCount,
+        reviewCount,
+        ...(Object.keys(nextModules).length > 0
+          ? { modules: nextModules }
+          : {}),
+      };
+    } else {
+      next[dateKey] = day;
+    }
+  }
+
+  return changed ? next : daily;
+}
+
+/**
+ * Drops SRS card states that no longer belong to any existing module/formula.
+ */
+export function pruneSrsCardsForModules(
+  store: SrsStoreState,
+  modules: FormulaModule[]
+): SrsStoreState {
+  const validKeys = new Set<string>();
+  for (const mod of modules) {
+    for (const formula of mod.formulas) {
+      validKeys.add(makeSrsCardKey(mod.id, formula.id));
+    }
+  }
+
+  let changed = false;
+  const nextCards: Record<string, SrsCardState> = {};
+
+  for (const [key, card] of Object.entries(store.cards)) {
+    const canonicalKey = makeSrsCardKey(card.moduleId, card.formulaId);
+    if (!validKeys.has(canonicalKey)) {
+      changed = true;
+      continue;
+    }
+    if (key !== canonicalKey || card.key !== canonicalKey) {
+      changed = true;
+      nextCards[canonicalKey] = { ...card, key: canonicalKey };
+    } else {
+      nextCards[key] = card;
+    }
+  }
+
+  return changed ? { ...store, cards: nextCards } : store;
+}
+
+/**
+ * Remaps card module IDs after importing modules that matched existing local
+ * modules by title but kept a different local ID.
+ */
+export function remapSrsStoreModuleIds(
+  store: SrsStoreState,
+  moduleIdMap: Record<string, string>
+): SrsStoreState {
+  if (Object.keys(moduleIdMap).length === 0) return store;
+
+  let changed = false;
+  const nextCards: Record<string, SrsCardState> = {};
+
+  for (const [key, card] of Object.entries(store.cards)) {
+    const mappedModuleId = moduleIdMap[card.moduleId] || card.moduleId;
+    if (mappedModuleId === card.moduleId) {
+      nextCards[key] = card;
+      continue;
+    }
+
+    changed = true;
+    const nextKey = makeSrsCardKey(mappedModuleId, card.formulaId);
+    const nextCard: SrsCardState = {
+      ...card,
+      moduleId: mappedModuleId,
+      key: nextKey,
+    };
+
+    const existing = nextCards[nextKey];
+    if (!existing) {
+      nextCards[nextKey] = nextCard;
+    } else {
+      const existingLast = existing.lastReview ?? 0;
+      const nextLast = nextCard.lastReview ?? 0;
+      if (nextLast > existingLast || (nextLast === existingLast && nextCard.reps > existing.reps)) {
+        nextCards[nextKey] = nextCard;
+      }
+    }
+  }
+
+  const nextDaily: Record<string, SrsDailyActivity> = {};
+  let dailyChanged = false;
+
+  for (const [dateKey, day] of Object.entries(store.daily)) {
+    if (!day.modules) {
+      nextDaily[dateKey] = day;
+      continue;
+    }
+
+    const nextModules: Record<string, SrsDailyModuleActivity> = {};
+    let dayChanged = false;
+
+    for (const [moduleId, activity] of Object.entries(day.modules)) {
+      const mappedModuleId = moduleIdMap[moduleId] || moduleId;
+      if (mappedModuleId !== moduleId) dayChanged = true;
+      const existing = nextModules[mappedModuleId];
+      if (!existing) {
+        nextModules[mappedModuleId] = activity;
+      } else {
+        nextModules[mappedModuleId] = {
+          newCount: Math.max(existing.newCount, activity.newCount),
+          reviewCount: Math.max(existing.reviewCount, activity.reviewCount),
+        };
+      }
+    }
+
+    if (dayChanged) {
+      dailyChanged = true;
+      let newCount = 0;
+      let reviewCount = 0;
+      for (const activity of Object.values(nextModules)) {
+        newCount += activity.newCount;
+        reviewCount += activity.reviewCount;
+      }
+      nextDaily[dateKey] = {
+        date: day.date || dateKey,
+        newCount,
+        reviewCount,
+        modules: nextModules,
+      };
+    } else {
+      nextDaily[dateKey] = day;
+    }
+  }
+
+  return changed || dailyChanged
+    ? { ...store, cards: nextCards, daily: nextDaily }
+    : store;
+}
+
+/**
  * Validates and sanitizes an unknown JSON object into an SrsStoreState.
  */
 export function sanitizeSrsStoreState(raw: unknown): SrsStoreState | null {
@@ -900,25 +1152,29 @@ export function sanitizeSrsStoreState(raw: unknown): SrsStoreState | null {
   const settings: SrsSettings = {
     desiredRetention:
       typeof rawSettings.desiredRetention === 'number'
-        ? clamp(rawSettings.desiredRetention, 0.7, 0.97)
+        ? clamp(rawSettings.desiredRetention, 0.75, 0.97)
         : DEFAULT_SRS_SETTINGS.desiredRetention,
     newCardsPerDay:
       typeof rawSettings.newCardsPerDay === 'number'
-        ? clamp(Math.round(rawSettings.newCardsPerDay), 0, 999)
+        ? clamp(Math.round(rawSettings.newCardsPerDay), 0, 200)
         : DEFAULT_SRS_SETTINGS.newCardsPerDay,
     maxReviewsPerDay:
       typeof rawSettings.maxReviewsPerDay === 'number'
-        ? clamp(Math.round(rawSettings.maxReviewsPerDay), 0, 9999)
+        ? clamp(Math.round(rawSettings.maxReviewsPerDay), 0, 999)
         : DEFAULT_SRS_SETTINGS.maxReviewsPerDay,
     learningStepsMinutes: Array.isArray(rawSettings.learningStepsMinutes)
-      ? rawSettings.learningStepsMinutes
-          .filter((n): n is number => typeof n === 'number' && n > 0)
-          .slice(0, 5)
+      ? normalizeSrsStepsMinutes(
+          rawSettings.learningStepsMinutes.filter(
+            (n): n is number => typeof n === 'number'
+          )
+        )
       : [...DEFAULT_SRS_SETTINGS.learningStepsMinutes],
     relearningStepsMinutes: Array.isArray(rawSettings.relearningStepsMinutes)
-      ? rawSettings.relearningStepsMinutes
-          .filter((n): n is number => typeof n === 'number' && n > 0)
-          .slice(0, 5)
+      ? normalizeSrsStepsMinutes(
+          rawSettings.relearningStepsMinutes.filter(
+            (n): n is number => typeof n === 'number'
+          )
+        )
       : [...DEFAULT_SRS_SETTINGS.relearningStepsMinutes],
     maximumIntervalDays:
       typeof rawSettings.maximumIntervalDays === 'number'
@@ -998,6 +1254,30 @@ export function sanitizeSrsStoreState(raw: unknown): SrsStoreState | null {
     for (const [dateKey, v] of Object.entries(obj.daily as Record<string, unknown>)) {
       if (!v || typeof v !== 'object') continue;
       const d = v as Record<string, unknown>;
+      let modules: Record<string, SrsDailyModuleActivity> | undefined;
+      if (d.modules && typeof d.modules === 'object') {
+        const parsedModules: Record<string, SrsDailyModuleActivity> = {};
+        for (const [moduleId, rawActivity] of Object.entries(
+          d.modules as Record<string, unknown>
+        )) {
+          if (!rawActivity || typeof rawActivity !== 'object') continue;
+          const a = rawActivity as Record<string, unknown>;
+          const newCount =
+            typeof a.newCount === 'number' && Number.isFinite(a.newCount)
+              ? Math.max(0, Math.round(a.newCount))
+              : 0;
+          const reviewCount =
+            typeof a.reviewCount === 'number' && Number.isFinite(a.reviewCount)
+              ? Math.max(0, Math.round(a.reviewCount))
+              : 0;
+          if (newCount > 0 || reviewCount > 0) {
+            parsedModules[moduleId] = { newCount, reviewCount };
+          }
+        }
+        if (Object.keys(parsedModules).length > 0) {
+          modules = parsedModules;
+        }
+      }
       daily[dateKey] = {
         date: typeof d.date === 'string' ? d.date : dateKey,
         newCount:
@@ -1008,6 +1288,7 @@ export function sanitizeSrsStoreState(raw: unknown): SrsStoreState | null {
           typeof d.reviewCount === 'number' && Number.isFinite(d.reviewCount)
             ? Math.max(0, Math.round(d.reviewCount))
             : 0,
+        ...(modules ? { modules } : {}),
       };
     }
   }
@@ -1049,11 +1330,49 @@ export function mergeSrsStores(
     const curDay = mergedDaily[dateKey];
     if (!curDay) {
       mergedDaily[dateKey] = impDay;
+    } else if (curDay.modules && impDay.modules) {
+      // Merge per module so independent modules studied on different devices
+      // on the same day are both counted, while duplicate module progress is
+      // still bounded by max() instead of being doubled.
+      const nextModules: Record<string, SrsDailyModuleActivity> = {};
+      let newCount = 0;
+      let reviewCount = 0;
+      const moduleIds = new Set([
+        ...Object.keys(curDay.modules),
+        ...Object.keys(impDay.modules),
+      ]);
+      for (const moduleId of moduleIds) {
+        const curMod = curDay.modules[moduleId];
+        const impMod = impDay.modules[moduleId];
+        const newModCount = Math.max(curMod?.newCount ?? 0, impMod?.newCount ?? 0);
+        const reviewModCount = Math.max(
+          curMod?.reviewCount ?? 0,
+          impMod?.reviewCount ?? 0
+        );
+        if (newModCount > 0 || reviewModCount > 0) {
+          nextModules[moduleId] = {
+            newCount: newModCount,
+            reviewCount: reviewModCount,
+          };
+          newCount += newModCount;
+          reviewCount += reviewModCount;
+        }
+      }
+      mergedDaily[dateKey] = {
+        date: dateKey,
+        newCount,
+        reviewCount,
+        ...(Object.keys(nextModules).length > 0
+          ? { modules: nextModules }
+          : {}),
+      };
     } else {
+      const modules = curDay.modules ?? impDay.modules;
       mergedDaily[dateKey] = {
         date: dateKey,
         newCount: Math.max(curDay.newCount, impDay.newCount),
         reviewCount: Math.max(curDay.reviewCount, impDay.reviewCount),
+        ...(modules ? { modules } : {}),
       };
     }
   }

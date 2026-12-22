@@ -1,7 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { RotateCcw } from 'lucide-react';
 import { SrsSettings } from '../types/srs';
-import { DEFAULT_SRS_SETTINGS } from '../utils/fsrs';
+import { DEFAULT_SRS_SETTINGS, normalizeSrsStepsMinutes } from '../utils/fsrs';
 import { ResponsiveModal } from './ResponsiveModal';
 
 interface SrsSettingsModalProps {
@@ -22,10 +22,135 @@ export const SrsSettingsModal: React.FC<SrsSettingsModalProps> = ({
   resetLabel = 'Сбросить прогресс SRS',
 }) => {
   const [confirmReset, setConfirmReset] = useState(false);
+  const [newLimitDraft, setNewLimitDraft] = useState(
+    String(settings.newCardsPerDay)
+  );
+  const [reviewLimitDraft, setReviewLimitDraft] = useState(
+    String(settings.maxReviewsPerDay)
+  );
+  const [learningStepsDraft, setLearningStepsDraft] = useState(
+    settings.learningStepsMinutes.join(', ')
+  );
+  const [relearningStepsDraft, setRelearningStepsDraft] = useState(
+    settings.relearningStepsMinutes.join(', ')
+  );
+  const [maxIntervalDraft, setMaxIntervalDraft] = useState(
+    String(settings.maximumIntervalDays)
+  );
+
+  const learningStepsKey = settings.learningStepsMinutes.join(',');
+  const relearningStepsKey = settings.relearningStepsMinutes.join(',');
+
+  // Sync drafts with store only when the modal opens or settings change
+  // externally (e.g. "reset to defaults"), never while the user is typing.
+  useEffect(() => {
+    if (!isOpen) return;
+    setNewLimitDraft(String(settings.newCardsPerDay));
+    setReviewLimitDraft(String(settings.maxReviewsPerDay));
+    setLearningStepsDraft(settings.learningStepsMinutes.join(', '));
+    setRelearningStepsDraft(settings.relearningStepsMinutes.join(', '));
+    setMaxIntervalDraft(String(settings.maximumIntervalDays));
+    setConfirmReset(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    isOpen,
+    settings.newCardsPerDay,
+    settings.maxReviewsPerDay,
+    learningStepsKey,
+    relearningStepsKey,
+    settings.maximumIntervalDays,
+  ]);
+
+  const parseIntegerDraft = (
+    raw: string,
+    min: number,
+    max: number,
+    fallback: number
+  ): number => {
+    const trimmed = raw.trim();
+    if (trimmed === '') return fallback;
+    const parsed = Number(trimmed.replace(',', '.'));
+    if (!Number.isFinite(parsed)) return fallback;
+    return Math.max(min, Math.min(max, Math.round(parsed)));
+  };
+
+  const parseStepsDraft = (raw: string, fallback: number[]): number[] => {
+    const parsed = raw
+      .split(/[\s,;]+/)
+      .filter(Boolean)
+      .map((token) => Number(token))
+      .filter((n) => Number.isFinite(n) && n > 0);
+    const normalized = normalizeSrsStepsMinutes(parsed);
+    return normalized.length > 0 ? normalized : fallback;
+  };
+
+  const arraysEqual = (a: number[], b: number[]): boolean =>
+    a.length === b.length && a.every((value, idx) => value === b[idx]);
+
+  const commitDrafts = () => {
+    const nextNewLimit = parseIntegerDraft(
+      newLimitDraft,
+      0,
+      200,
+      settings.newCardsPerDay
+    );
+    const nextReviewLimit = parseIntegerDraft(
+      reviewLimitDraft,
+      0,
+      999,
+      settings.maxReviewsPerDay
+    );
+    const nextLearningSteps = parseStepsDraft(
+      learningStepsDraft,
+      settings.learningStepsMinutes
+    );
+    const nextRelearningSteps = parseStepsDraft(
+      relearningStepsDraft,
+      settings.relearningStepsMinutes
+    );
+    const nextMaxInterval = parseIntegerDraft(
+      maxIntervalDraft,
+      1,
+      36500,
+      settings.maximumIntervalDays
+    );
+
+    setNewLimitDraft(String(nextNewLimit));
+    setReviewLimitDraft(String(nextReviewLimit));
+    setLearningStepsDraft(nextLearningSteps.join(', '));
+    setRelearningStepsDraft(nextRelearningSteps.join(', '));
+    setMaxIntervalDraft(String(nextMaxInterval));
+
+    const changed =
+      nextNewLimit !== settings.newCardsPerDay ||
+      nextReviewLimit !== settings.maxReviewsPerDay ||
+      nextMaxInterval !== settings.maximumIntervalDays ||
+      !arraysEqual(nextLearningSteps, settings.learningStepsMinutes) ||
+      !arraysEqual(nextRelearningSteps, settings.relearningStepsMinutes);
+
+    if (changed) {
+      onUpdateSettings({
+        ...settings,
+        newCardsPerDay: nextNewLimit,
+        maxReviewsPerDay: nextReviewLimit,
+        learningStepsMinutes: nextLearningSteps,
+        relearningStepsMinutes: nextRelearningSteps,
+        maximumIntervalDays: nextMaxInterval,
+      });
+    }
+  };
+
+  const handleDraftKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      e.currentTarget.blur();
+    }
+  };
 
   const retentionPercent = Math.round(settings.desiredRetention * 100);
 
   const handleClose = () => {
+    commitDrafts();
     setConfirmReset(false);
     onClose();
   };
@@ -84,17 +209,13 @@ export const SrsSettingsModal: React.FC<SrsSettingsModalProps> = ({
             <input
               id="fsrs-new-limit"
               type="number"
+              inputMode="numeric"
               min={0}
               max={200}
-              value={settings.newCardsPerDay}
-              onChange={(e) => {
-                const parsed = Number(e.target.value);
-                if (Number.isNaN(parsed)) return;
-                onUpdateSettings({
-                  ...settings,
-                  newCardsPerDay: Math.max(0, Math.min(200, Math.round(parsed))),
-                });
-              }}
+              value={newLimitDraft}
+              onChange={(e) => setNewLimitDraft(e.target.value)}
+              onBlur={commitDrafts}
+              onKeyDown={handleDraftKeyDown}
               className="w-full min-h-[44px] md:min-h-[38px] px-3 text-base md:text-xs font-mono-tabular rounded-[10px] recessed-well text-[#141413] dark:text-[#F2F0E8] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/30"
             />
           </div>
@@ -109,30 +230,87 @@ export const SrsSettingsModal: React.FC<SrsSettingsModalProps> = ({
             <input
               id="fsrs-review-limit"
               type="number"
+              inputMode="numeric"
               min={0}
               max={999}
-              value={settings.maxReviewsPerDay}
-              onChange={(e) => {
-                const parsed = Number(e.target.value);
-                if (Number.isNaN(parsed)) return;
-                onUpdateSettings({
-                  ...settings,
-                  maxReviewsPerDay: Math.max(0, Math.min(999, Math.round(parsed))),
-                });
-              }}
+              value={reviewLimitDraft}
+              onChange={(e) => setReviewLimitDraft(e.target.value)}
+              onBlur={commitDrafts}
+              onKeyDown={handleDraftKeyDown}
               className="w-full min-h-[44px] md:min-h-[38px] px-3 text-base md:text-xs font-mono-tabular rounded-[10px] recessed-well text-[#141413] dark:text-[#F2F0E8] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/30"
             />
           </div>
         </div>
 
-        {/* Learning steps info */}
-        <div className="pt-3 border-t border-black/[0.06] dark:border-white/[0.07] flex items-center justify-between gap-2 text-xs">
-          <span className="text-[#63625E] dark:text-[#9E9C94]">
-            Шаги обучения (FSRS)
-          </span>
-          <span className="font-mono-tabular text-[#141413] dark:text-[#F2F0E8]">
-            {settings.learningStepsMinutes.map((m) => `${m} мин`).join(' → ')}
-          </span>
+        {/* Learning / relearning steps and maximum interval */}
+        <div className="pt-3 border-t border-black/[0.06] dark:border-white/[0.07] space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label
+                htmlFor="fsrs-learning-steps"
+                className="block text-xs font-medium text-[#63625E] dark:text-[#9E9C94] mb-1.5"
+              >
+                Шаги обучения, мин
+              </label>
+              <input
+                id="fsrs-learning-steps"
+                type="text"
+                inputMode="decimal"
+                placeholder="1, 6, 10"
+                value={learningStepsDraft}
+                onChange={(e) => setLearningStepsDraft(e.target.value)}
+                onBlur={commitDrafts}
+                onKeyDown={handleDraftKeyDown}
+                className="w-full min-h-[44px] md:min-h-[38px] px-3 text-base md:text-xs font-mono-tabular rounded-[10px] recessed-well text-[#141413] dark:text-[#F2F0E8] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/30"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="fsrs-relearning-steps"
+                className="block text-xs font-medium text-[#63625E] dark:text-[#9E9C94] mb-1.5"
+              >
+                Шаги переобучения, мин
+              </label>
+              <input
+                id="fsrs-relearning-steps"
+                type="text"
+                inputMode="decimal"
+                placeholder="10, 20"
+                value={relearningStepsDraft}
+                onChange={(e) => setRelearningStepsDraft(e.target.value)}
+                onBlur={commitDrafts}
+                onKeyDown={handleDraftKeyDown}
+                className="w-full min-h-[44px] md:min-h-[38px] px-3 text-base md:text-xs font-mono-tabular rounded-[10px] recessed-well text-[#141413] dark:text-[#F2F0E8] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/30"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label
+              htmlFor="fsrs-max-interval"
+              className="block text-xs font-medium text-[#63625E] dark:text-[#9E9C94] mb-1.5"
+            >
+              Максимальный интервал, дней
+            </label>
+            <input
+              id="fsrs-max-interval"
+              type="number"
+              inputMode="numeric"
+              min={1}
+              max={36500}
+              value={maxIntervalDraft}
+              onChange={(e) => setMaxIntervalDraft(e.target.value)}
+              onBlur={commitDrafts}
+              onKeyDown={handleDraftKeyDown}
+              className="w-full min-h-[44px] md:min-h-[38px] px-3 text-base md:text-xs font-mono-tabular rounded-[10px] recessed-well text-[#141413] dark:text-[#F2F0E8] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/30"
+            />
+          </div>
+
+          <p className="text-[11px] leading-relaxed text-[#63625E] dark:text-[#9E9C94]">
+            Шаги внутри дня задаются в минутах через запятую; применяются при
+            нажатии Enter или потере фокуса.
+          </p>
         </div>
 
         {/* Actions */}

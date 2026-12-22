@@ -146,6 +146,7 @@ export const ModuleDashboardView: React.FC<ModuleDashboardViewProps> = ({
       map[mod.id] = buildSrsQueue(modules, srsStore, {
         moduleId: mod.id,
         nowMs,
+        ignoreDailyLimits: true,
       }).summary.totalDueToday;
     }
     return map;
@@ -800,6 +801,7 @@ export const ModuleDashboardView: React.FC<ModuleDashboardViewProps> = ({
                       type="button"
                       data-testid={`mobile-start-srs-${mod.id}`}
                       onClick={() => onStartSrs(mod.id)}
+                      title="Всего к повторению в модуле; дневные лимиты применяются в сессии"
                       className="tactile-key inline-flex items-center justify-center gap-1 h-[34px] px-2 text-[11px] font-medium rounded-[8px] whitespace-nowrap cursor-pointer min-w-0"
                     >
                       <Brain className="w-3.5 h-3.5 text-[#059669] dark:text-[#10B981] shrink-0" />
@@ -903,6 +905,7 @@ export const ModuleDashboardView: React.FC<ModuleDashboardViewProps> = ({
                       type="button"
                       data-testid={`start-srs-${mod.id}`}
                       onClick={() => onStartSrs(mod.id)}
+                      title="Всего к повторению в модуле; дневные лимиты применяются в сессии"
                       className="tactile-key inline-flex items-center justify-center gap-1 min-h-[36px] px-2 py-1.5 text-xs font-medium rounded-[8px] whitespace-nowrap cursor-pointer min-w-0"
                     >
                       <Brain className="w-3.5 h-3.5 text-[#059669] dark:text-[#10B981] shrink-0" />

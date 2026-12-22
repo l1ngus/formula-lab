@@ -14,7 +14,10 @@ import {
   makeSrsCardKey,
   mergeSrsStores,
   previewSrsRatings,
+  pruneSrsCardsForModules,
   reconcileSrsSelectedModules,
+  remapSrsStoreModuleIds,
+  removeModulesFromSrsDaily,
   revertSrsRating,
   sanitizeSrsStoreState,
   toggleVisibleModulesSelection,
@@ -297,6 +300,132 @@ test('toggleVisibleModulesSelection selects all of current tag and clears all wh
 
   // Now all of tagA is selected -> clicking toggle clears ALL selected (including m3)
   assert.deepEqual(toggleVisibleModulesSelection(tagA, union), []);
+});
+
+test('buildSrsQueue keeps future learning steps waiting and reports deferred reviews', () => {
+  const now = 1_700_000_000_000;
+  let store = createDefaultSrsStoreState();
+  store.settings.newCardsPerDay = 230;
+  store.settings.maxReviewsPerDay = 0;
+
+  // A new card rated Good goes to a 10-minute learning step.
+  store = applySrsRating(store, 'mod-kinematics', 'f-1', 3, now).nextStore;
+  store.settings.newCardsPerDay = 0;
+
+  // It must not be served through automatic learn-ahead.
+  const learningQ = buildSrsQueue(SAMPLE_MODULES, store, { nowMs: now });
+  assert.equal(learningQ.dueNow.length, 0);
+  assert.equal(learningQ.waitingLearning.length, 1);
+  assert.equal(learningQ.summary.waitingLearningCount, 1);
+  assert.equal(learningQ.summary.nextLearningDueAt, now + 10 * MS_PER_MIN);
+
+  // Once its step elapses, it becomes due normally.
+  const dueQ = buildSrsQueue(SAMPLE_MODULES, store, {
+    nowMs: now + 10 * MS_PER_MIN,
+  });
+  assert.equal(dueQ.dueNow.length, 1);
+  assert.equal(dueQ.waitingLearning.length, 0);
+
+  // A due review over the daily limit is deferred and can be unlocked explicitly.
+  let reviewStore = createDefaultSrsStoreState();
+  reviewStore.settings.newCardsPerDay = 0;
+  reviewStore = applySrsRating(
+    reviewStore,
+    'mod-kinematics',
+    'f-1',
+    4,
+    now
+  ).nextStore;
+  reviewStore.settings.maxReviewsPerDay = 0;
+  const reviewCard = reviewStore.cards[
+    makeSrsCardKey('mod-kinematics', 'f-1')
+  ];
+  assert.ok(reviewCard);
+  const reviewNow = reviewCard.due + MS_PER_DAY;
+  const deferredQ = buildSrsQueue(SAMPLE_MODULES, reviewStore, {
+    nowMs: reviewNow,
+  });
+  assert.equal(deferredQ.summary.dueReviewCount, 0);
+  assert.equal(deferredQ.summary.deferredReviewCount, 1);
+  assert.equal(deferredQ.dueNow.length, 0);
+
+  const unlockedQ = buildSrsQueue(SAMPLE_MODULES, reviewStore, {
+    nowMs: reviewNow,
+    extraReviewQuota: 1,
+  });
+  assert.equal(unlockedQ.summary.dueReviewCount, 1);
+  assert.equal(unlockedQ.summary.deferredReviewCount, 0);
+  assert.equal(unlockedQ.dueNow.length, 1);
+});
+
+test('daily module activity, remapping, pruning, and merging stay consistent', () => {
+  const now = 1_700_000_000_000;
+  let storeA = createDefaultSrsStoreState();
+  storeA = applySrsRating(storeA, 'mod-kinematics', 'f-1', 3, now).nextStore;
+  const dateKey = Object.keys(storeA.daily)[0];
+  assert.ok(dateKey);
+  assert.equal(storeA.daily[dateKey].modules?.['mod-kinematics']?.newCount, 1);
+
+  let storeB = createDefaultSrsStoreState();
+  storeB = applySrsRating(storeB, 'mod-dynamics', 'f-3', 4, now).nextStore;
+
+  const merged = mergeSrsStores(storeA, storeB);
+  assert.equal(merged.daily[dateKey].newCount, 2);
+  assert.equal(merged.daily[dateKey].modules?.['mod-kinematics']?.newCount, 1);
+  assert.equal(merged.daily[dateKey].modules?.['mod-dynamics']?.newCount, 1);
+
+  const remapped = remapSrsStoreModuleIds(storeA, {
+    'mod-kinematics': 'mod-kinematics-local',
+  });
+  assert.ok(remapped.cards['mod-kinematics-local::f-1']);
+  assert.equal(remapped.cards['mod-kinematics::f-1'], undefined);
+  assert.equal(
+    remapped.daily[dateKey].modules?.['mod-kinematics-local']?.newCount,
+    1
+  );
+
+  const pruned = pruneSrsCardsForModules(remapped, [
+    {
+      ...SAMPLE_MODULES[0],
+      id: 'mod-kinematics-local',
+      formulas: [{ ...SAMPLE_MODULES[0].formulas[0] }],
+    },
+  ]);
+  assert.ok(pruned.cards['mod-kinematics-local::f-1']);
+  const prunedMissing = pruneSrsCardsForModules(remapped, [
+    { ...SAMPLE_MODULES[0], formulas: [] },
+  ]);
+  assert.equal(Object.keys(prunedMissing.cards).length, 0);
+
+  const resetDaily = removeModulesFromSrsDaily(merged.daily, 'mod-kinematics');
+  assert.equal(resetDaily[dateKey].newCount, 1);
+  assert.equal(resetDaily[dateKey].modules?.['mod-dynamics']?.newCount, 1);
+});
+
+test('sanitizeSrsStoreState clamps settings to UI ranges and normalizes steps', () => {
+  const sanitized = sanitizeSrsStoreState({
+    version: 1,
+    settings: {
+      desiredRetention: 0.7,
+      newCardsPerDay: 999,
+      maxReviewsPerDay: 50000,
+      learningStepsMinutes: [10, 5, 10, -1, 2, 3, 4, 6],
+      relearningStepsMinutes: [0],
+      maximumIntervalDays: 0,
+    },
+    cards: {},
+    daily: {},
+  });
+  assert.ok(sanitized);
+  assert.equal(sanitized.settings.desiredRetention, 0.75);
+  assert.equal(sanitized.settings.newCardsPerDay, 200);
+  assert.equal(sanitized.settings.maxReviewsPerDay, 999);
+  assert.deepEqual(sanitized.settings.learningStepsMinutes, [2, 3, 4, 5, 6]);
+  assert.deepEqual(
+    sanitized.settings.relearningStepsMinutes,
+    DEFAULT_SRS_SETTINGS.relearningStepsMinutes
+  );
+  assert.equal(sanitized.settings.maximumIntervalDays, 1);
 });
 
 test('reconcileSrsSelectedModules preserves user choices and auto-selects newly added modules', () => {

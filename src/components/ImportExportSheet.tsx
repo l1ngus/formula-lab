@@ -84,9 +84,27 @@ export const ImportExportSheet: React.FC<ImportExportSheetProps> = ({
         ([, card]) => card.moduleId === effectiveExportScope
       )
     );
+    const filteredDaily = Object.fromEntries(
+      Object.entries(srsStore.daily).flatMap(([dateKey, day]) => {
+        const moduleActivity = day.modules?.[effectiveExportScope];
+        if (!moduleActivity) return [];
+        return [
+          [
+            dateKey,
+            {
+              date: day.date || dateKey,
+              newCount: moduleActivity.newCount,
+              reviewCount: moduleActivity.reviewCount,
+              modules: { [effectiveExportScope]: moduleActivity },
+            },
+          ],
+        ];
+      })
+    );
     return {
       ...srsStore,
       cards: filteredCards,
+      daily: filteredDaily,
     };
   }, [srsStore, includeSrsInExport, effectiveExportScope]);
 

@@ -11,6 +11,7 @@ import {
   Check,
   CheckCircle2,
   Clock,
+  Play,
   Plus,
   RotateCcw,
   SlidersHorizontal,
@@ -47,6 +48,7 @@ interface SrsSessionViewProps {
   modules: FormulaModule[];
   scopeModuleId?: string;
   scopeModuleIds?: string[];
+  initialExtraReviewQuota?: number;
   srsStore: SrsStoreState;
   onRateCard: (moduleId: string, formulaId: string, rating: SrsRating, nowMs: number) => SrsUndoRecord;
   onUndoRating: (record: SrsUndoRecord) => void;
@@ -64,13 +66,25 @@ const FLIP_SPRING = {
 
 const FAST_EASE_OUT = [0.23, 1, 0.32, 1] as const;
 
+function formatWaitingDurationRu(ms: number): string {
+  const totalSeconds = Math.max(0, Math.ceil(ms / 1000));
+  if (totalSeconds < 60) return `${totalSeconds} с`;
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  if (minutes < 60) {
+    return seconds > 0 ? `${minutes} мин ${seconds} с` : `${minutes} мин`;
+  }
+  const hours = Math.floor(minutes / 60);
+  const restMinutes = minutes % 60;
+  return restMinutes > 0 ? `${hours} ч ${restMinutes} мин` : `${hours} ч`;
+}
+
 interface SrsFlipCardProps {
   item: ResolvedSrsCardItem;
   isFlipped: boolean;
   onToggleFlip: () => void;
   prefersReducedMotion: boolean;
-  cardNumber: number;
-  totalCards: number;
+  remainingCount: number;
 }
 
 const SrsFlipCard: React.FC<SrsFlipCardProps> = ({
@@ -78,12 +92,9 @@ const SrsFlipCard: React.FC<SrsFlipCardProps> = ({
   isFlipped,
   onToggleFlip,
   prefersReducedMotion,
-  cardNumber,
-  totalCards,
+  remainingCount,
 }) => {
-  const cardCounter = `${String(cardNumber).padStart(2, '0')} / ${String(
-    totalCards
-  ).padStart(2, '0')}`;
+  const cardCounter = `Осталось: ${remainingCount}`;
   const counterClassName =
     'font-mono-tabular tabular-nums text-[10px] sm:text-[11px] tracking-wide text-[#9C9A92] dark:text-[#6B6965] select-none pointer-events-none';
   const flipTarget = useMotionValue(isFlipped ? 180 : 0);
@@ -131,23 +142,28 @@ const SrsFlipCard: React.FC<SrsFlipCardProps> = ({
         type="button"
         data-testid="srs-card-surface"
         data-flipped={isFlipped ? 'true' : 'false'}
+        aria-expanded={isFlipped}
         aria-label={
           isFlipped
             ? `Ответ: ${item.formula.name}`
             : `Вспомните формулу: ${item.formula.name}`
         }
-        onClick={onToggleFlip}
+        onClick={() => {
+          if (!isFlipped) onToggleFlip();
+        }}
+        tabIndex={isFlipped ? -1 : 0}
         style={{
           transformStyle: prefersReducedMotion ? 'flat' : 'preserve-3d',
           rotateY: prefersReducedMotion ? 0 : flipRotateY,
           scale: prefersReducedMotion ? 1 : flipScale,
           y: prefersReducedMotion ? 0 : flipLiftY,
         }}
-        className="relative w-full min-h-[300px] sm:min-h-[340px] rounded-[14px] cursor-pointer focus:outline-none will-change-transform block text-left"
+        className="relative w-full grid grid-cols-1 rounded-[14px] cursor-pointer focus:outline-none will-change-transform text-left"
       >
         {/* FRONT FACE */}
         <motion.div
           data-testid="srs-card-front"
+          aria-hidden={isFlipped}
           animate={
             prefersReducedMotion
               ? { opacity: isFlipped ? 0 : 1 }
@@ -160,7 +176,7 @@ const SrsFlipCard: React.FC<SrsFlipCardProps> = ({
             transform: prefersReducedMotion ? undefined : 'translateZ(1px)',
             pointerEvents: isFlipped ? 'none' : 'auto',
           }}
-          className="absolute inset-0 w-full h-full rounded-[14px] studio-surface p-6 sm:p-10 flex flex-col items-center justify-center text-center overflow-hidden"
+          className="relative col-start-1 row-start-1 w-full min-h-[300px] sm:min-h-[340px] rounded-[14px] studio-surface p-6 sm:p-10 flex flex-col items-center justify-center text-center overflow-hidden"
         >
           {!prefersReducedMotion && (
             <motion.div
@@ -182,12 +198,19 @@ const SrsFlipCard: React.FC<SrsFlipCardProps> = ({
             <h2 className="text-xl sm:text-2xl font-bold text-[#141413] dark:text-[#F2F0E8] max-w-xl mx-auto leading-snug break-words [text-wrap:balance]">
               {item.formula.name}
             </h2>
+            <p className="mt-2 text-[11px] sm:text-xs text-[#9C9A92] dark:text-[#6B6965] select-none">
+              Нажмите, чтобы показать ответ
+            </p>
+            <p className="text-[10px] sm:text-[11px] text-[#9C9A92] dark:text-[#6B6965] select-none">
+              Пробел или Enter
+            </p>
           </div>
         </motion.div>
 
         {/* BACK FACE */}
         <motion.div
           data-testid="srs-card-back"
+          aria-hidden={!isFlipped}
           animate={
             prefersReducedMotion
               ? { opacity: isFlipped ? 1 : 0 }
@@ -202,7 +225,7 @@ const SrsFlipCard: React.FC<SrsFlipCardProps> = ({
               : 'rotateY(180deg) translateZ(1px)',
             pointerEvents: isFlipped ? 'auto' : 'none',
           }}
-          className="absolute inset-0 w-full h-full rounded-[14px] studio-surface p-3 sm:p-5 flex flex-col gap-3 overflow-hidden"
+          className="relative col-start-1 row-start-1 w-full min-h-[300px] sm:min-h-[340px] rounded-[14px] studio-surface p-3 sm:p-5 flex flex-col gap-3"
         >
           {!prefersReducedMotion && (
             <motion.div
@@ -225,10 +248,10 @@ const SrsFlipCard: React.FC<SrsFlipCardProps> = ({
             </span>
           </div>
 
-          <div className="relative z-10 flex-1 w-full rounded-[10px] border border-black/[0.08] dark:border-white/[0.09] bg-dot-grid px-3 sm:px-6 py-4 flex flex-col items-center justify-center overflow-hidden">
+          <div className="relative z-10 flex-1 w-full rounded-[10px] border border-black/[0.08] dark:border-white/[0.09] bg-dot-grid px-3 sm:px-6 py-4 flex flex-col items-center justify-center">
             <div
               data-formula-scroll="true"
-              className="w-full max-w-full py-1 px-1"
+              className="w-full max-w-full max-h-[48vh] overflow-auto overscroll-contain py-1 px-1"
             >
               <InteractiveFormulaCanvas
                 tokens={item.formula.tokens}
@@ -244,7 +267,7 @@ const SrsFlipCard: React.FC<SrsFlipCardProps> = ({
             </div>
 
             {item.formula.description && (
-              <p className="mt-2 text-xs text-center text-[#63625E] dark:text-[#9E9C94] max-w-lg leading-relaxed line-clamp-2">
+              <p className="mt-2 text-xs text-center text-[#63625E] dark:text-[#9E9C94] max-w-lg leading-relaxed">
                 {item.formula.description}
               </p>
             )}
@@ -259,6 +282,7 @@ export const SrsSessionView: React.FC<SrsSessionViewProps> = ({
   modules,
   scopeModuleId,
   scopeModuleIds,
+  initialExtraReviewQuota = 0,
   srsStore,
   onRateCard,
   onUndoRating,
@@ -269,7 +293,12 @@ export const SrsSessionView: React.FC<SrsSessionViewProps> = ({
 }) => {
   const prefersReducedMotion = Boolean(useReducedMotion());
   const [isFlipped, setIsFlipped] = useState(false);
+  const [lockedCardKey, setLockedCardKey] = useState<string | null>(null);
+  const [earlyLearningKey, setEarlyLearningKey] = useState<string | null>(null);
   const [extraNewQuota, setExtraNewQuota] = useState(0);
+  const [extraReviewQuota, setExtraReviewQuota] = useState(
+    () => Math.max(0, initialExtraReviewQuota)
+  );
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [undoStack, setUndoStack] = useState<SrsUndoRecord[]>([]);
   const [sessionStats, setSessionStats] = useState<Record<SrsRating, number>>({
@@ -280,15 +309,6 @@ export const SrsSessionView: React.FC<SrsSessionViewProps> = ({
   });
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [cardRenderNonce, setCardRenderNonce] = useState(0);
-  const [sessionCardOrder, setSessionCardOrder] = useState<string[]>([]);
-
-  // Periodically refresh nowMs so timed intra-day learning steps advance naturally
-  useEffect(() => {
-    const id = window.setInterval(() => {
-      setNowMs(Date.now());
-    }, 15_000);
-    return () => window.clearInterval(id);
-  }, []);
 
   const scopedModule = useMemo(
     () => (scopeModuleId ? modules.find((m) => m.id === scopeModuleId) : undefined),
@@ -302,55 +322,58 @@ export const SrsSessionView: React.FC<SrsSessionViewProps> = ({
         moduleIds: scopeModuleId ? undefined : scopeModuleIds,
         nowMs,
         extraNewQuota,
+        extraReviewQuota,
       }),
-    [modules, srsStore, scopeModuleId, scopeModuleIds, nowMs, extraNewQuota]
+    [
+      modules,
+      srsStore,
+      scopeModuleId,
+      scopeModuleIds,
+      nowMs,
+      extraNewQuota,
+      extraReviewQuota,
+    ]
   );
 
-  // Use dueNow first; if empty, serve waiting intra-day learning cards (Anki learn-ahead)
-  const activeRef = builtQueue.dueNow[0] || builtQueue.waitingLearning[0] || null;
+  // Only truly due cards are shown automatically. Waiting intra-day learning
+  // cards can be opened manually from the waiting screen ("Показать сейчас").
+  const queuedRef =
+    builtQueue.dueNow[0] ||
+    (earlyLearningKey
+      ? builtQueue.waitingLearning.find((ref) => ref.key === earlyLearningKey) || null
+      : null);
 
-  const currentQueueKeys = useMemo(
-    () => [
-      ...builtQueue.dueNow.map((ref) => ref.key),
-      ...builtQueue.waitingLearning.map((ref) => ref.key),
-    ],
-    [builtQueue]
-  );
+  // Never swap the card under the user's eyes while an answer is being viewed.
+  const lockedRef = lockedCardKey
+    ? builtQueue.dueNow.find((ref) => ref.key === lockedCardKey) ||
+      builtQueue.waitingLearning.find((ref) => ref.key === lockedCardKey) ||
+      null
+    : null;
 
-  // Keep a stable card order for the session so the counter doesn't reset
-  // as cards are graded, requeued for learning, or newly unlocked.
+  const activeRef = lockedRef || queuedRef;
+
+  const hasDueNow = builtQueue.dueNow.length > 0;
+  const hasWaitingLearning = builtQueue.waitingLearning.length > 0;
+
+  // While waiting for an intra-day learning step, tick every second so the
+  // countdown stays live and the card appears as soon as it becomes due.
   useEffect(() => {
-    setSessionCardOrder((prev) => {
-      const seen = new Set(prev);
-      let hasNew = false;
-      const next = [...prev];
-      for (const key of currentQueueKeys) {
-        if (!seen.has(key)) {
-          seen.add(key);
-          next.push(key);
-          hasNew = true;
-        }
-      }
-      return hasNew ? next : prev;
-    });
-  }, [currentQueueKeys]);
+    const intervalMs = !hasDueNow && hasWaitingLearning && !isFlipped ? 1_000 : 15_000;
+    const id = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, intervalMs);
+    return () => window.clearInterval(id);
+  }, [hasDueNow, hasWaitingLearning, isFlipped]);
 
-  const orderedCardKeys = useMemo(() => {
-    const combined = [...sessionCardOrder];
-    const seen = new Set(combined);
-    for (const key of currentQueueKeys) {
-      if (!seen.has(key)) {
-        combined.push(key);
-        seen.add(key);
-      }
+  useEffect(() => {
+    if (lockedCardKey && activeRef?.key !== lockedCardKey) {
+      setLockedCardKey(null);
+      setIsFlipped(false);
     }
-    return combined;
-  }, [sessionCardOrder, currentQueueKeys]);
+  }, [activeRef?.key, lockedCardKey]);
 
-  const totalSessionCards = orderedCardKeys.length;
-  const currentCardNumber = activeRef
-    ? Math.max(1, orderedCardKeys.indexOf(activeRef.key) + 1)
-    : 1;
+  const remainingQueueCount =
+    builtQueue.dueNow.length + builtQueue.waitingLearning.length;
 
   const activeItem = useMemo(() => {
     if (!activeRef) return null;
@@ -361,6 +384,15 @@ export const SrsSessionView: React.FC<SrsSessionViewProps> = ({
     if (!activeItem) return null;
     return previewSrsRatings(activeItem.state, srsStore.settings, nowMs);
   }, [activeItem, srsStore.settings, nowMs]);
+
+  const waitingRef = activeRef ? null : builtQueue.waitingLearning[0] || null;
+  const waitingItem = useMemo(() => {
+    if (!waitingRef) return null;
+    return resolveSrsCardItem(waitingRef, modules, srsStore, nowMs);
+  }, [waitingRef, modules, srsStore, nowMs]);
+  const nextLearningDueAt = builtQueue.summary.nextLearningDueAt;
+  const waitingRemainingMs =
+    nextLearningDueAt !== null ? Math.max(0, nextLearningDueAt - nowMs) : 0;
 
   // Check if there are still unseen 'new' cards in scope beyond daily cap
   const remainingUnseenNewCount = useMemo(() => {
@@ -384,6 +416,12 @@ export const SrsSessionView: React.FC<SrsSessionViewProps> = ({
     return Math.max(0, count - builtQueue.summary.availableNewCount);
   }, [modules, scopeModuleId, scopeModuleIds, srsStore.cards, builtQueue.summary.availableNewCount]);
 
+  const handleFlip = () => {
+    if (isFlipped || !activeRef) return;
+    setLockedCardKey(activeRef.key);
+    setIsFlipped(true);
+  };
+
   const handleGrade = (rating: SrsRating) => {
     if (!activeItem || !isFlipped) return;
     const actionNow = Date.now();
@@ -395,6 +433,8 @@ export const SrsSessionView: React.FC<SrsSessionViewProps> = ({
     );
     setUndoStack((prev) => [...prev, record]);
     setSessionStats((prev) => ({ ...prev, [rating]: prev[rating] + 1 }));
+    setLockedCardKey(null);
+    setEarlyLearningKey(null);
     setIsFlipped(false);
     setNowMs(actionNow);
     setCardRenderNonce((n) => n + 1);
@@ -409,9 +449,23 @@ export const SrsSessionView: React.FC<SrsSessionViewProps> = ({
       [last.rating]: Math.max(0, prev[last.rating] - 1),
     }));
     onUndoRating(last);
+    setLockedCardKey(null);
+    setEarlyLearningKey(null);
     setIsFlipped(false);
     setNowMs(Date.now());
     setCardRenderNonce((n) => n + 1);
+  };
+
+  const handleResetProgressInSession = (moduleIds?: string | string[]) => {
+    setUndoStack([]);
+    setSessionStats({ 1: 0, 2: 0, 3: 0, 4: 0 });
+    setExtraNewQuota(0);
+    setExtraReviewQuota(0);
+    setLockedCardKey(null);
+    setEarlyLearningKey(null);
+    setIsFlipped(false);
+    setNowMs(Date.now());
+    onResetProgress(moduleIds);
   };
 
   // Keyboard shortcuts (Space/Enter to flip, 1-4 to grade, Ctrl/Cmd+Z to undo)
@@ -420,6 +474,7 @@ export const SrsSessionView: React.FC<SrsSessionViewProps> = ({
     isSettingsOpen,
     hasActiveItem: Boolean(activeItem),
     canUndo: undoStack.length > 0,
+    handleFlip,
     handleGrade,
     handleUndo,
   });
@@ -428,6 +483,7 @@ export const SrsSessionView: React.FC<SrsSessionViewProps> = ({
     isSettingsOpen,
     hasActiveItem: Boolean(activeItem),
     canUndo: undoStack.length > 0,
+    handleFlip,
     handleGrade,
     handleUndo,
   };
@@ -471,7 +527,7 @@ export const SrsSessionView: React.FC<SrsSessionViewProps> = ({
             target.getAttribute('data-testid') !== 'srs-card-surface';
           if (isOtherBtn) return;
           e.preventDefault();
-          setIsFlipped(true);
+          latestRef.current.handleFlip();
         }
       } else {
         if (e.key === '1') {
@@ -480,12 +536,17 @@ export const SrsSessionView: React.FC<SrsSessionViewProps> = ({
         } else if (e.key === '2') {
           e.preventDefault();
           latestRef.current.handleGrade(2);
-        } else if (e.key === '3' || e.code === 'Space' || e.key === ' ') {
+        } else if (
+          e.key === '3' ||
+          e.key === 'Enter' ||
+          e.code === 'Space' ||
+          e.key === ' '
+        ) {
           const isOtherBtn =
             target &&
             target.tagName === 'BUTTON' &&
             target.getAttribute('data-testid') !== 'srs-card-surface';
-          if (isOtherBtn && e.code === 'Space') return;
+          if (isOtherBtn) return;
           e.preventDefault();
           latestRef.current.handleGrade(3);
         } else if (e.key === '4') {
@@ -562,6 +623,73 @@ export const SrsSessionView: React.FC<SrsSessionViewProps> = ({
 
       {/* Main Content */}
       {!activeItem || !ratingPreviews ? (
+        waitingRef ? (
+          <div className="flex-1 flex items-center justify-center py-6">
+            <div
+              data-testid="srs-session-waiting"
+              className="w-full max-w-lg rounded-[14px] studio-surface p-6 sm:p-8 text-center"
+            >
+              <div className="w-11 h-11 rounded-[10px] bg-sky-500/10 text-[#2563EB] dark:text-[#3B82F6] flex items-center justify-center mx-auto mb-4">
+                <Clock className="w-6 h-6" />
+              </div>
+
+              <h2 className="text-xl font-bold text-[#141413] dark:text-[#F2F0E8] mb-1 [text-wrap:balance]">
+                Следующая карточка скоро
+              </h2>
+
+              <p className="text-xs text-[#63625E] dark:text-[#9E9C94] leading-relaxed">
+                {waitingItem
+                  ? `«${waitingItem.formula.name}» на шаге обучения.`
+                  : 'Карточка на шаге обучения вернётся по расписанию.'}
+              </p>
+
+              <p
+                data-testid="srs-waiting-countdown"
+                className="mt-2 text-sm font-semibold font-mono-tabular text-[#2563EB] dark:text-[#3B82F6]"
+              >
+                Через {formatWaitingDurationRu(waitingRemainingMs)}
+              </p>
+
+              <p className="mt-2 text-[11px] text-[#9C9A92] dark:text-[#6B6965]">
+                Карточка появится автоматически, когда истечёт шаг обучения.
+              </p>
+
+              <div className="mt-5 flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2.5">
+                <button
+                  type="button"
+                  data-testid="srs-learn-ahead-btn"
+                  onClick={() => {
+                    if (!waitingRef) return;
+                    setEarlyLearningKey(waitingRef.key);
+                    setLockedCardKey(waitingRef.key);
+                    setIsFlipped(false);
+                    setNowMs(Date.now());
+                  }}
+                  className="btn-ink min-h-[42px] px-4 py-2 text-xs font-semibold rounded-[10px] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Play className="w-3.5 h-3.5 shrink-0 fill-current" />
+                  <span>Показать сейчас</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onOpenOverview}
+                  className="tactile-key min-h-[42px] px-4 py-2 text-xs font-medium rounded-[10px] cursor-pointer"
+                >
+                  Обзор SRS
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onBackToModules}
+                  className="tactile-key min-h-[42px] px-4 py-2 text-xs font-medium rounded-[10px] cursor-pointer"
+                >
+                  К модулям
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : (
         <div className="flex-1 flex items-center justify-center py-6">
           <div
             data-testid="srs-session-complete"
@@ -584,6 +712,16 @@ export const SrsSessionView: React.FC<SrsSessionViewProps> = ({
                   ? `Повторено за сессию: ${totalSessionReviewed}`
                   : `Все карточки в «${headerTitle}» уже пройдены.`}
             </p>
+
+            {builtQueue.summary.deferredReviewCount > 0 && (
+              <p
+                data-testid="srs-deferred-review-note"
+                className="mb-4 text-xs leading-relaxed text-[#D97706] dark:text-[#F59E0B]"
+              >
+                Дневной лимит повторений достигнут. Просрочено ещё{' '}
+                {builtQueue.summary.deferredReviewCount}.
+              </p>
+            )}
 
             {totalSessionReviewed > 0 && (
               <div className="mb-6 py-3 px-4 rounded-[10px] recessed-well grid grid-cols-4 gap-2 text-center">
@@ -623,6 +761,24 @@ export const SrsSessionView: React.FC<SrsSessionViewProps> = ({
             )}
 
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2.5">
+              {builtQueue.summary.deferredReviewCount > 0 && (
+                <button
+                  type="button"
+                  data-testid="srs-extra-review-btn"
+                  onClick={() => {
+                    const deferred = builtQueue.summary.deferredReviewCount;
+                    setExtraReviewQuota((q) => q + deferred);
+                    setNowMs(Date.now());
+                  }}
+                  className="btn-ink min-h-[42px] px-4 py-2 text-xs font-semibold rounded-[10px] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Clock className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    Повторить сверх лимита ({builtQueue.summary.deferredReviewCount})
+                  </span>
+                </button>
+              )}
+
               {remainingUnseenNewCount > 0 && (
                 <button
                   type="button"
@@ -655,6 +811,7 @@ export const SrsSessionView: React.FC<SrsSessionViewProps> = ({
             </div>
           </div>
         </div>
+        )
       ) : (
         <div className="flex-1 flex flex-col justify-center md:block space-y-4 w-full min-w-0">
 
@@ -668,10 +825,9 @@ export const SrsSessionView: React.FC<SrsSessionViewProps> = ({
                 key={`${activeItem.ref.key}-${cardRenderNonce}`}
                 item={activeItem}
                 isFlipped={isFlipped}
-                onToggleFlip={() => setIsFlipped((prev) => !prev)}
+                onToggleFlip={handleFlip}
                 prefersReducedMotion={prefersReducedMotion}
-                cardNumber={currentCardNumber}
-                totalCards={totalSessionCards}
+                remainingCount={remainingQueueCount}
               />
             </AnimatePresence>
           </div>
@@ -766,6 +922,11 @@ export const SrsSessionView: React.FC<SrsSessionViewProps> = ({
                 </motion.div>
               )}
             </AnimatePresence>
+            {isFlipped && (
+              <p className="mt-2 text-center text-[10px] sm:text-[11px] text-[#9C9A92] dark:text-[#6B6965] select-none">
+                1–4 — оценить · Пробел или Enter — Хорошо · Ctrl+Z — отменить
+              </p>
+            )}
           </div>
         </div>
       )}
@@ -776,7 +937,7 @@ export const SrsSessionView: React.FC<SrsSessionViewProps> = ({
         settings={srsStore.settings}
         onUpdateSettings={onUpdateSettings}
         onResetProgress={() =>
-          onResetProgress(
+          handleResetProgressInSession(
             scopeModuleId
               ? scopeModuleId
               : scopeModuleIds && scopeModuleIds.length < modules.length

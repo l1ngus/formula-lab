@@ -33,7 +33,10 @@ import {
   buildSrsQueue,
   createDefaultSrsStoreState,
   mergeSrsStores,
+  pruneSrsCardsForModules,
   reconcileSrsSelectedModules,
+  remapSrsStoreModuleIds,
+  removeModulesFromSrsDaily,
   revertSrsRating,
   sanitizeSrsStoreState,
 } from './utils/fsrs';
@@ -236,6 +239,8 @@ export default function App() {
   const [srsScopeModuleIds, setSrsScopeModuleIds] = useState<string[] | undefined>(
     undefined
   );
+  const [srsInitialExtraReviewQuota, setSrsInitialExtraReviewQuota] =
+    useState<number>(0);
   const [initialFormulaIndex, setInitialFormulaIndex] = useState<number>(0);
   const mainScrollRef = useRef<HTMLElement | null>(null);
   const isMobileKeyboardOpen = useMobileKeyboardOpen();
@@ -251,6 +256,7 @@ export default function App() {
     useState<boolean>(false);
   const modulesRef = useRef(modules);
   modulesRef.current = modules;
+  const lastImportModuleIdMapRef = useRef<Record<string, string>>({});
   const libraryModulesRef = useRef(libraryModules);
   libraryModulesRef.current = libraryModules;
   const libraryAbortRef = useRef<AbortController | null>(null);
@@ -388,20 +394,35 @@ export default function App() {
   };
 
   const handleImportModules = (imported: FormulaModule[]) => {
-    let focusModuleId: string | undefined;
-    setModules((prev) => {
-      const { modules: merged } = mergeImportedModules(prev, imported);
-      if (imported[0]) {
-        const matched = merged.find(
-          (m) =>
-            m.id === imported[0].id ||
-            m.title.trim().toLowerCase() ===
-              imported[0].title.trim().toLowerCase()
-        );
-        focusModuleId = matched?.id;
+    const currentModules = modulesRef.current;
+    const moduleIdMap: Record<string, string> = {};
+    for (const imp of imported) {
+      const matched = currentModules.find(
+        (m) =>
+          m.id === imp.id ||
+          m.title.trim().toLowerCase() === imp.title.trim().toLowerCase()
+      );
+      if (matched && matched.id !== imp.id) {
+        moduleIdMap[imp.id] = matched.id;
       }
-      return merged;
-    });
+    }
+    lastImportModuleIdMapRef.current = moduleIdMap;
+
+    let focusModuleId: string | undefined;
+    const { modules: merged } = mergeImportedModules(currentModules, imported);
+    if (imported[0]) {
+      const matched = merged.find(
+        (m) =>
+          m.id === imported[0].id ||
+          m.title.trim().toLowerCase() ===
+            imported[0].title.trim().toLowerCase()
+      );
+      focusModuleId = matched?.id;
+    }
+    modulesRef.current = merged;
+    setModules(merged);
+    setSrsStore((prev) => pruneSrsCardsForModules(prev, merged));
+
     if (focusModuleId) {
       setSelectedModuleId(focusModuleId);
     } else if (imported[0]?.id) {
@@ -439,15 +460,16 @@ export default function App() {
       return remaining;
     });
     setSrsStore((prev) => {
-      const hasModuleCards = Object.values(prev.cards).some((c) =>
-        removeSet.has(c.moduleId)
+      const nextCards = Object.fromEntries(
+        Object.entries(prev.cards).filter(([, c]) => !removeSet.has(c.moduleId))
       );
-      if (!hasModuleCards) return prev;
+      const nextDaily = removeModulesFromSrsDaily(prev.daily, moduleIds);
+      const cardsChanged = Object.keys(nextCards).length !== Object.keys(prev.cards).length;
+      if (!cardsChanged && nextDaily === prev.daily) return prev;
       return {
         ...prev,
-        cards: Object.fromEntries(
-          Object.entries(prev.cards).filter(([, c]) => !removeSet.has(c.moduleId))
-        ),
+        cards: nextCards,
+        daily: nextDaily,
       };
     });
   }, []);
@@ -473,23 +495,7 @@ export default function App() {
         return result.modules[0]?.id || '';
       });
 
-      if (result.removedModuleIds.length > 0) {
-        const removeSet = new Set(result.removedModuleIds);
-        setSrsStore((prev) => {
-          const hasModuleCards = Object.values(prev.cards).some((c) =>
-            removeSet.has(c.moduleId)
-          );
-          if (!hasModuleCards) return prev;
-          return {
-            ...prev,
-            cards: Object.fromEntries(
-              Object.entries(prev.cards).filter(
-                ([, c]) => !removeSet.has(c.moduleId)
-              )
-            ),
-          };
-        });
-      }
+      setSrsStore((prev) => pruneSrsCardsForModules(prev, result.modules));
 
       return {
         addedCount: result.addedCount,
@@ -540,9 +546,16 @@ export default function App() {
   };
 
   // SRS Actions
-  const handleStartSrs = (moduleId?: string, moduleIds?: string[]) => {
+  const handleStartSrs = (
+    moduleId?: string,
+    moduleIds?: string[],
+    initialExtraReviewQuota?: number
+  ) => {
     setSrsScopeModuleId(moduleId);
     setSrsScopeModuleIds(moduleId ? undefined : moduleIds);
+    setSrsInitialExtraReviewQuota(
+      Math.max(0, Math.floor(initialExtraReviewQuota ?? 0))
+    );
     setActiveScreen('srs-session');
   };
 
@@ -606,15 +619,17 @@ export default function App() {
             daily: {},
           };
         }
-        const targetSet = new Set(
-          Array.isArray(targetModuleIds) ? targetModuleIds : [targetModuleIds]
-        );
+        const targetIds = Array.isArray(targetModuleIds)
+          ? targetModuleIds
+          : [targetModuleIds];
+        const targetSet = new Set(targetIds);
         const nextCards = Object.fromEntries(
           Object.entries(prev.cards).filter(([, c]) => !targetSet.has(c.moduleId))
         );
         return {
           ...prev,
           cards: nextCards,
+          daily: removeModulesFromSrsDaily(prev.daily, targetIds),
         };
       });
     },
@@ -622,14 +637,36 @@ export default function App() {
   );
 
   const handleImportSrs = useCallback((importedSrs: SrsStoreState) => {
-    setSrsStore((prev) => mergeSrsStores(prev, importedSrs, false));
+    const moduleIdMap = lastImportModuleIdMapRef.current;
+    lastImportModuleIdMapRef.current = {};
+    const remapped = remapSrsStoreModuleIds(importedSrs, moduleIdMap);
+    setSrsStore((prev) => {
+      const isUntouched =
+        Object.keys(prev.cards).length === 0 &&
+        Object.keys(prev.daily).length === 0;
+      const merged = mergeSrsStores(prev, remapped, isUntouched);
+      return pruneSrsCardsForModules(merged, modulesRef.current);
+    });
   }, []);
+
+  const [srsBadgeTick, setSrsBadgeTick] = useState(0);
+  useEffect(() => {
+    const id = window.setInterval(() => setSrsBadgeTick((t) => t + 1), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const globalSrsNowMs = useMemo(
+    () => Date.now(),
+    [modules, srsStore, selectedSrsModuleIds, srsBadgeTick]
+  );
 
   const globalSrsDueCount = useMemo(
     () =>
-      buildSrsQueue(modules, srsStore, { moduleIds: selectedSrsModuleIds })
-        .summary.totalDueToday,
-    [modules, srsStore, selectedSrsModuleIds]
+      buildSrsQueue(modules, srsStore, {
+        moduleIds: selectedSrsModuleIds,
+        nowMs: globalSrsNowMs,
+      }).summary.totalDueToday,
+    [modules, srsStore, selectedSrsModuleIds, globalSrsNowMs]
   );
 
   const activeModule =
@@ -910,6 +947,7 @@ export default function App() {
               modules={modules}
               scopeModuleId={srsScopeModuleId}
               scopeModuleIds={srsScopeModuleIds}
+              initialExtraReviewQuota={srsInitialExtraReviewQuota}
               srsStore={srsStore}
               onRateCard={handleRateSrsCard}
               onUndoRating={handleUndoSrsRating}
