@@ -69,6 +69,8 @@ interface SrsFlipCardProps {
   isFlipped: boolean;
   onToggleFlip: () => void;
   prefersReducedMotion: boolean;
+  cardNumber: number;
+  totalCards: number;
 }
 
 const SrsFlipCard: React.FC<SrsFlipCardProps> = ({
@@ -76,7 +78,14 @@ const SrsFlipCard: React.FC<SrsFlipCardProps> = ({
   isFlipped,
   onToggleFlip,
   prefersReducedMotion,
+  cardNumber,
+  totalCards,
 }) => {
+  const cardCounter = `${String(cardNumber).padStart(2, '0')} / ${String(
+    totalCards
+  ).padStart(2, '0')}`;
+  const counterClassName =
+    'font-mono-tabular tabular-nums text-[10px] sm:text-[11px] tracking-wide text-[#9C9A92] dark:text-[#6B6965] select-none pointer-events-none';
   const flipTarget = useMotionValue(isFlipped ? 180 : 0);
   const flipRotateY = useSpring(flipTarget, FLIP_SPRING);
   const flipScale = useTransform(flipRotateY, [0, 90, 180], [1, 1.032, 1]);
@@ -161,6 +170,14 @@ const SrsFlipCard: React.FC<SrsFlipCardProps> = ({
             />
           )}
 
+          <span
+            data-testid="srs-card-counter-front"
+            aria-hidden="true"
+            className={`absolute top-3 right-3 sm:top-4 sm:right-4 z-10 ${counterClassName}`}
+          >
+            {cardCounter}
+          </span>
+
           <div className="relative z-10 py-4 flex flex-col items-center justify-center gap-2">
             <h2 className="text-xl sm:text-2xl font-bold text-[#141413] dark:text-[#F2F0E8] max-w-xl mx-auto leading-snug break-words [text-wrap:balance]">
               {item.formula.name}
@@ -198,6 +215,13 @@ const SrsFlipCard: React.FC<SrsFlipCardProps> = ({
           <div className="relative z-10 flex items-center justify-between gap-2 px-1 text-xs">
             <span className="font-semibold text-[#141413] dark:text-[#F2F0E8] truncate">
               {item.formula.name}
+            </span>
+            <span
+              data-testid="srs-card-counter-back"
+              aria-hidden="true"
+              className={`shrink-0 ${counterClassName}`}
+            >
+              {cardCounter}
             </span>
           </div>
 
@@ -256,6 +280,7 @@ export const SrsSessionView: React.FC<SrsSessionViewProps> = ({
   });
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [cardRenderNonce, setCardRenderNonce] = useState(0);
+  const [sessionCardOrder, setSessionCardOrder] = useState<string[]>([]);
 
   // Periodically refresh nowMs so timed intra-day learning steps advance naturally
   useEffect(() => {
@@ -283,6 +308,49 @@ export const SrsSessionView: React.FC<SrsSessionViewProps> = ({
 
   // Use dueNow first; if empty, serve waiting intra-day learning cards (Anki learn-ahead)
   const activeRef = builtQueue.dueNow[0] || builtQueue.waitingLearning[0] || null;
+
+  const currentQueueKeys = useMemo(
+    () => [
+      ...builtQueue.dueNow.map((ref) => ref.key),
+      ...builtQueue.waitingLearning.map((ref) => ref.key),
+    ],
+    [builtQueue]
+  );
+
+  // Keep a stable card order for the session so the counter doesn't reset
+  // as cards are graded, requeued for learning, or newly unlocked.
+  useEffect(() => {
+    setSessionCardOrder((prev) => {
+      const seen = new Set(prev);
+      let hasNew = false;
+      const next = [...prev];
+      for (const key of currentQueueKeys) {
+        if (!seen.has(key)) {
+          seen.add(key);
+          next.push(key);
+          hasNew = true;
+        }
+      }
+      return hasNew ? next : prev;
+    });
+  }, [currentQueueKeys]);
+
+  const orderedCardKeys = useMemo(() => {
+    const combined = [...sessionCardOrder];
+    const seen = new Set(combined);
+    for (const key of currentQueueKeys) {
+      if (!seen.has(key)) {
+        combined.push(key);
+        seen.add(key);
+      }
+    }
+    return combined;
+  }, [sessionCardOrder, currentQueueKeys]);
+
+  const totalSessionCards = orderedCardKeys.length;
+  const currentCardNumber = activeRef
+    ? Math.max(1, orderedCardKeys.indexOf(activeRef.key) + 1)
+    : 1;
 
   const activeItem = useMemo(() => {
     if (!activeRef) return null;
@@ -602,6 +670,8 @@ export const SrsSessionView: React.FC<SrsSessionViewProps> = ({
                 isFlipped={isFlipped}
                 onToggleFlip={() => setIsFlipped((prev) => !prev)}
                 prefersReducedMotion={prefersReducedMotion}
+                cardNumber={currentCardNumber}
+                totalCards={totalSessionCards}
               />
             </AnimatePresence>
           </div>
