@@ -198,12 +198,6 @@ const SrsFlipCard: React.FC<SrsFlipCardProps> = ({
             <h2 className="text-xl sm:text-2xl font-bold text-[#141413] dark:text-[#F2F0E8] max-w-xl mx-auto leading-snug break-words [text-wrap:balance]">
               {item.formula.name}
             </h2>
-            <p className="mt-2 text-[11px] sm:text-xs text-[#9C9A92] dark:text-[#6B6965] select-none">
-              Нажмите, чтобы показать ответ
-            </p>
-            <p className="text-[10px] sm:text-[11px] text-[#9C9A92] dark:text-[#6B6965] select-none">
-              Пробел или Enter
-            </p>
           </div>
         </motion.div>
 
@@ -922,11 +916,6 @@ export const SrsSessionView: React.FC<SrsSessionViewProps> = ({
                 </motion.div>
               )}
             </AnimatePresence>
-            {isFlipped && (
-              <p className="mt-2 text-center text-[10px] sm:text-[11px] text-[#9C9A92] dark:text-[#6B6965] select-none">
-                1–4 — оценить · Пробел или Enter — Хорошо · Ctrl+Z — отменить
-              </p>
-            )}
           </div>
         </div>
       )}
