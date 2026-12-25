@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   AnimatePresence,
   motion,
@@ -27,11 +27,19 @@ import {
   SrsStoreState,
 } from '../types/srs';
 import {
-  buildSrsQueue,
   previewSrsRatings,
   resolveSrsCardItem,
   ResolvedSrsCardItem,
 } from '../utils/fsrs';
+import {
+  activateSrsSessionCard,
+  advanceSrsSessionCursor,
+  buildSrsSessionQueue,
+  createSrsSessionCursor,
+  flipSrsSessionCard,
+  SrsSessionCursor,
+  SrsSessionQueueOptions,
+} from '../utils/srsSession';
 import { InteractiveFormulaCanvas } from './MathRenderer';
 import { SrsSettingsModal } from './SrsSettingsModal';
 
@@ -44,16 +52,26 @@ export interface SrsUndoRecord {
   ratedAtMs: number;
 }
 
+export interface SrsRateCardResult {
+  record: SrsUndoRecord;
+  nextStore: SrsStoreState;
+}
+
 interface SrsSessionViewProps {
   modules: FormulaModule[];
   scopeModuleId?: string;
   scopeModuleIds?: string[];
   initialExtraReviewQuota?: number;
   srsStore: SrsStoreState;
-  onRateCard: (moduleId: string, formulaId: string, rating: SrsRating, nowMs: number) => SrsUndoRecord;
-  onUndoRating: (record: SrsUndoRecord) => void;
+  onRateCard: (
+    moduleId: string,
+    formulaId: string,
+    rating: SrsRating,
+    nowMs: number
+  ) => SrsRateCardResult;
+  onUndoRating: (record: SrsUndoRecord) => SrsStoreState;
   onUpdateSettings: (next: SrsSettings) => void;
-  onResetProgress: (moduleIds?: string | string[]) => void;
+  onResetProgress: (moduleIds?: string | string[]) => SrsStoreState;
   onBackToModules: () => void;
   onOpenOverview: () => void;
 }
@@ -286,14 +304,24 @@ export const SrsSessionView: React.FC<SrsSessionViewProps> = ({
   onOpenOverview,
 }) => {
   const prefersReducedMotion = Boolean(useReducedMotion());
-  const [isFlipped, setIsFlipped] = useState(false);
-  const [lockedCardKey, setLockedCardKey] = useState<string | null>(null);
-  const [earlyLearningKey, setEarlyLearningKey] = useState<string | null>(null);
   const [extraNewQuota, setExtraNewQuota] = useState(0);
   const [extraReviewQuota, setExtraReviewQuota] = useState(
     () => Math.max(0, initialExtraReviewQuota)
   );
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [cursor, setCursor] = useState<SrsSessionCursor>(() =>
+    createSrsSessionCursor(
+      modules,
+      srsStore,
+      {
+        moduleId: scopeModuleId,
+        moduleIds: scopeModuleId ? undefined : scopeModuleIds,
+        extraNewQuota: 0,
+        extraReviewQuota: Math.max(0, initialExtraReviewQuota),
+      },
+      Date.now()
+    )
+  );
   const [undoStack, setUndoStack] = useState<SrsUndoRecord[]>([]);
   const [sessionStats, setSessionStats] = useState<Record<SrsRating, number>>({
     1: 0,
@@ -309,42 +337,35 @@ export const SrsSessionView: React.FC<SrsSessionViewProps> = ({
     [modules, scopeModuleId]
   );
 
-  const builtQueue = useMemo(
-    () =>
-      buildSrsQueue(modules, srsStore, {
-        moduleId: scopeModuleId,
-        moduleIds: scopeModuleId ? undefined : scopeModuleIds,
-        nowMs,
-        extraNewQuota,
-        extraReviewQuota,
-      }),
-    [
-      modules,
-      srsStore,
-      scopeModuleId,
-      scopeModuleIds,
-      nowMs,
-      extraNewQuota,
-      extraReviewQuota,
-    ]
+  const queueScopeOptions = useMemo<
+    Pick<SrsSessionQueueOptions, 'moduleId' | 'moduleIds'>
+  >(
+    () => ({
+      moduleId: scopeModuleId,
+      moduleIds: scopeModuleId ? undefined : scopeModuleIds,
+    }),
+    [scopeModuleId, scopeModuleIds]
   );
 
-  // Only truly due cards are shown automatically. Waiting intra-day learning
-  // cards can be opened manually from the waiting screen ("Показать сейчас").
-  const queuedRef =
-    builtQueue.dueNow[0] ||
-    (earlyLearningKey
-      ? builtQueue.waitingLearning.find((ref) => ref.key === earlyLearningKey) || null
-      : null);
+  const queueOptions = useMemo<SrsSessionQueueOptions>(
+    () => ({
+      ...queueScopeOptions,
+      extraNewQuota,
+      extraReviewQuota,
+    }),
+    [queueScopeOptions, extraNewQuota, extraReviewQuota]
+  );
 
-  // Never swap the card under the user's eyes while an answer is being viewed.
-  const lockedRef = lockedCardKey
-    ? builtQueue.dueNow.find((ref) => ref.key === lockedCardKey) ||
-      builtQueue.waitingLearning.find((ref) => ref.key === lockedCardKey) ||
-      null
-    : null;
+  const builtQueue = useMemo(
+    () => buildSrsSessionQueue(modules, srsStore, queueOptions, nowMs),
+    [modules, srsStore, queueOptions, nowMs]
+  );
 
-  const activeRef = lockedRef || queuedRef;
+  // The cursor pins the card on screen. Queue ticks/reordering never replace
+  // it; only explicit transitions (grade, undo, reset, or activating an idle
+  // cursor) move the session to another card.
+  const activeRef = cursor.activeRef;
+  const isFlipped = cursor.isFlipped;
 
   const hasDueNow = builtQueue.dueNow.length > 0;
   const hasWaitingLearning = builtQueue.waitingLearning.length > 0;
@@ -352,22 +373,31 @@ export const SrsSessionView: React.FC<SrsSessionViewProps> = ({
   // While waiting for an intra-day learning step, tick every second so the
   // countdown stays live and the card appears as soon as it becomes due.
   useEffect(() => {
-    const intervalMs = !hasDueNow && hasWaitingLearning && !isFlipped ? 1_000 : 15_000;
+    const intervalMs =
+      !hasDueNow && hasWaitingLearning && !activeRef ? 1_000 : 15_000;
     const id = window.setInterval(() => {
       setNowMs(Date.now());
     }, intervalMs);
     return () => window.clearInterval(id);
-  }, [hasDueNow, hasWaitingLearning, isFlipped]);
+  }, [hasDueNow, hasWaitingLearning, activeRef]);
 
-  useEffect(() => {
-    if (lockedCardKey && activeRef?.key !== lockedCardKey) {
-      setLockedCardKey(null);
-      setIsFlipped(false);
+  // An idle cursor (waiting/complete screen) picks up a due card as soon as it
+  // appears and pins it before paint so it cannot swap under the user.
+  const idleDueRef = activeRef ? null : builtQueue.dueNow[0] ?? null;
+  useLayoutEffect(() => {
+    if (idleDueRef) {
+      setCursor((prev) => activateSrsSessionCard(prev, idleDueRef));
     }
-  }, [activeRef?.key, lockedCardKey]);
+  }, [idleDueRef]);
 
   const remainingQueueCount =
-    builtQueue.dueNow.length + builtQueue.waitingLearning.length;
+    builtQueue.dueNow.length +
+    builtQueue.waitingLearning.length +
+    (activeRef &&
+    !builtQueue.dueNow.some((ref) => ref.key === activeRef.key) &&
+    !builtQueue.waitingLearning.some((ref) => ref.key === activeRef.key)
+      ? 1
+      : 0);
 
   const activeItem = useMemo(() => {
     if (!activeRef) return null;
@@ -411,25 +441,24 @@ export const SrsSessionView: React.FC<SrsSessionViewProps> = ({
   }, [modules, scopeModuleId, scopeModuleIds, srsStore.cards, builtQueue.summary.availableNewCount]);
 
   const handleFlip = () => {
-    if (isFlipped || !activeRef) return;
-    setLockedCardKey(activeRef.key);
-    setIsFlipped(true);
+    if (!activeRef) return;
+    setCursor((prev) => flipSrsSessionCard(prev));
   };
 
   const handleGrade = (rating: SrsRating) => {
-    if (!activeItem || !isFlipped) return;
+    if (!cursor.activeRef || !cursor.isFlipped || !activeItem) return;
     const actionNow = Date.now();
-    const record = onRateCard(
-      activeItem.module.id,
-      activeItem.formula.id,
+    const { record, nextStore } = onRateCard(
+      cursor.activeRef.moduleId,
+      cursor.activeRef.formulaId,
       rating,
       actionNow
     );
     setUndoStack((prev) => [...prev, record]);
     setSessionStats((prev) => ({ ...prev, [rating]: prev[rating] + 1 }));
-    setLockedCardKey(null);
-    setEarlyLearningKey(null);
-    setIsFlipped(false);
+    setCursor((prev) =>
+      advanceSrsSessionCursor(prev, modules, nextStore, queueOptions, actionNow)
+    );
     setNowMs(actionNow);
     setCardRenderNonce((n) => n + 1);
   };
@@ -437,29 +466,38 @@ export const SrsSessionView: React.FC<SrsSessionViewProps> = ({
   const handleUndo = () => {
     if (undoStack.length === 0) return;
     const last = undoStack[undoStack.length - 1];
+    const actionNow = Date.now();
+    const nextStore = onUndoRating(last);
     setUndoStack((prev) => prev.slice(0, -1));
     setSessionStats((prev) => ({
       ...prev,
       [last.rating]: Math.max(0, prev[last.rating] - 1),
     }));
-    onUndoRating(last);
-    setLockedCardKey(null);
-    setEarlyLearningKey(null);
-    setIsFlipped(false);
-    setNowMs(Date.now());
+    setCursor((prev) =>
+      advanceSrsSessionCursor(prev, modules, nextStore, queueOptions, actionNow)
+    );
+    setNowMs(actionNow);
     setCardRenderNonce((n) => n + 1);
   };
 
   const handleResetProgressInSession = (moduleIds?: string | string[]) => {
+    const actionNow = Date.now();
     setUndoStack([]);
     setSessionStats({ 1: 0, 2: 0, 3: 0, 4: 0 });
     setExtraNewQuota(0);
     setExtraReviewQuota(0);
-    setLockedCardKey(null);
-    setEarlyLearningKey(null);
-    setIsFlipped(false);
-    setNowMs(Date.now());
-    onResetProgress(moduleIds);
+    const nextStore = onResetProgress(moduleIds);
+    setCursor((prev) =>
+      advanceSrsSessionCursor(
+        prev,
+        modules,
+        nextStore,
+        { ...queueScopeOptions, extraNewQuota: 0, extraReviewQuota: 0 },
+        actionNow
+      )
+    );
+    setNowMs(actionNow);
+    setCardRenderNonce((n) => n + 1);
   };
 
   // Keyboard shortcuts (Space/Enter to flip, 1-4 to grade, Ctrl/Cmd+Z to undo)
@@ -654,9 +692,9 @@ export const SrsSessionView: React.FC<SrsSessionViewProps> = ({
                   data-testid="srs-learn-ahead-btn"
                   onClick={() => {
                     if (!waitingRef) return;
-                    setEarlyLearningKey(waitingRef.key);
-                    setLockedCardKey(waitingRef.key);
-                    setIsFlipped(false);
+                    setCursor((prev) =>
+                      activateSrsSessionCard(prev, waitingRef)
+                    );
                     setNowMs(Date.now());
                   }}
                   className="btn-ink min-h-[42px] px-4 py-2 text-xs font-semibold rounded-[10px] inline-flex items-center justify-center gap-1.5 cursor-pointer"

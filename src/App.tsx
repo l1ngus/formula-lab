@@ -27,7 +27,11 @@ import {
   LibrarySyncSummary,
 } from './components/LibraryCatalogPanel';
 import { SrsOverviewView } from './components/SrsOverviewView';
-import { SrsSessionView, SrsUndoRecord } from './components/SrsSessionView';
+import {
+  SrsRateCardResult,
+  SrsSessionView,
+  SrsUndoRecord,
+} from './components/SrsSessionView';
 import {
   applySrsRating,
   buildSrsQueue,
@@ -562,13 +566,19 @@ export default function App() {
   const srsStoreRef = useRef(srsStore);
   srsStoreRef.current = srsStore;
 
+  const commitSrsStore = useCallback((nextStore: SrsStoreState): SrsStoreState => {
+    srsStoreRef.current = nextStore;
+    setSrsStore(nextStore);
+    return nextStore;
+  }, []);
+
   const handleRateSrsCard = useCallback(
     (
       moduleId: string,
       formulaId: string,
       rating: SrsRating,
       nowMs: number
-    ): SrsUndoRecord => {
+    ): SrsRateCardResult => {
       const res = applySrsRating(
         srsStoreRef.current,
         moduleId,
@@ -576,64 +586,71 @@ export default function App() {
         rating,
         nowMs
       );
-      setSrsStore(res.nextStore);
+      const nextStore = commitSrsStore(res.nextStore);
       return {
-        key: res.updatedCard.key,
-        previousCard: res.previousCard,
-        wasNewCard: res.wasNewCard,
-        wasReviewCard: res.wasReviewCard,
-        rating,
-        ratedAtMs: nowMs,
+        record: {
+          key: res.updatedCard.key,
+          previousCard: res.previousCard,
+          wasNewCard: res.wasNewCard,
+          wasReviewCard: res.wasReviewCard,
+          rating,
+          ratedAtMs: nowMs,
+        },
+        nextStore,
       };
     },
-    []
+    [commitSrsStore]
   );
 
-  const handleUndoSrsRating = useCallback((record: SrsUndoRecord) => {
-    setSrsStore((prev) =>
-      revertSrsRating(
-        prev,
+  const handleUndoSrsRating = useCallback(
+    (record: SrsUndoRecord): SrsStoreState => {
+      const nextStore = revertSrsRating(
+        srsStoreRef.current,
         record.key,
         record.previousCard,
         record.wasNewCard,
         record.wasReviewCard,
         record.ratedAtMs
-      )
-    );
-  }, []);
+      );
+      return commitSrsStore(nextStore);
+    },
+    [commitSrsStore]
+  );
 
-  const handleUpdateSrsSettings = useCallback((nextSettings: SrsSettings) => {
-    setSrsStore((prev) => ({
-      ...prev,
-      settings: nextSettings,
-    }));
-  }, []);
-
-  const handleResetSrsProgress = useCallback(
-    (targetModuleIds?: string | string[]) => {
-      setSrsStore((prev) => {
-        if (!targetModuleIds) {
-          return {
-            ...prev,
-            cards: {},
-            daily: {},
-          };
-        }
-        const targetIds = Array.isArray(targetModuleIds)
-          ? targetModuleIds
-          : [targetModuleIds];
-        const targetSet = new Set(targetIds);
-        const nextCards = Object.fromEntries(
-          Object.entries(prev.cards).filter(([, c]) => !targetSet.has(c.moduleId))
-        );
-        return {
-          ...prev,
-          cards: nextCards,
-          daily: removeModulesFromSrsDaily(prev.daily, targetIds),
-        };
+  const handleUpdateSrsSettings = useCallback(
+    (nextSettings: SrsSettings) => {
+      commitSrsStore({
+        ...srsStoreRef.current,
+        settings: nextSettings,
       });
     },
-    []
+    [commitSrsStore]
+  );
+
+  const handleResetSrsProgress = useCallback(
+    (targetModuleIds?: string | string[]): SrsStoreState => {
+      const prev = srsStoreRef.current;
+      if (!targetModuleIds) {
+        return commitSrsStore({
+          ...prev,
+          cards: {},
+          daily: {},
+        });
+      }
+      const targetIds = Array.isArray(targetModuleIds)
+        ? targetModuleIds
+        : [targetModuleIds];
+      const targetSet = new Set(targetIds);
+      const nextCards = Object.fromEntries(
+        Object.entries(prev.cards).filter(([, c]) => !targetSet.has(c.moduleId))
+      );
+      return commitSrsStore({
+        ...prev,
+        cards: nextCards,
+        daily: removeModulesFromSrsDaily(prev.daily, targetIds),
+      });
+    },
+    [commitSrsStore]
   );
 
   const handleImportSrs = useCallback((importedSrs: SrsStoreState) => {
